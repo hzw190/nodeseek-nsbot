@@ -1,0 +1,23 @@
+[Unit]
+Description=NodeSeek private forum proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=nodeseek-proxy
+StateDirectoryMode=0700
+LoadCredential=config.yaml:/etc/nodeseek-proxy/config.yaml
+ExecStart=/usr/local/lib/nodeseek/mihomo -d /var/lib/nodeseek-proxy -f %d/config.yaml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+:root { font: 14px/1.55 "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; color: #172339; background: #f5f7fb; }
+* { box-sizing: border-box; }
+body { display: grid; place-items: center; min-height: 100dvh; margin: 0; padding: 24px; }
+main { width: min(862px, 100%); display: grid; grid-template-columns: .95fr 1.05fr; align-items: stretch; background: #fff; border: 1px solid #e1e8f4; border-radius: 22px; box-shadow: 0 18px 66px #1e47850e, 0 3px 8px #1e478505; overflow: hidden; }
+.cover { padding: 34px; display: flex; flex-direction: column; background: linear-gradient(140deg,#f1f6ff,#e5efff); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; letter-spacing: -.7px; white-space: nowrap; }
+.brand span { font-size: 16px; font-weight: 600; letter-spacing: .1px; margin-left: -3px; }
+.art { width: calc(100% + 34px); margin: auto -17px; }
+form { margin-block: auto; padding: 66px clamp(34px, 5vw, 54px) 72px; min-width: 0; }
+h1 { font-size: 26px; font-weight: 650; margin: 0; }
+p { margin: 6px 0 32px; color: #67778c; }
+label { font-weight: 500; }
+button, input { font: inherit; color: inherit; }
+button, .remember, .remember input { cursor: pointer; }
+button { border: none; display: flex; align-items: center; justify-content: center; background: transparent; padding: 0; }
+button:focus-visible, .remember input:focus-visible { outline: 3px solid #b2ccff; outline-offset: 2px; }
+form svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; flex: none; }
+.password { margin-top: 8px; display: flex; align-items: center; gap: 10px; border: 1px solid #d5dfed; border-radius: 10px; color: #76869f; padding-left: 14px; }
+.password:focus-within { border-color: #6e9affa; box-shadow: 0 0 0 3px #2d73ff15; }
+.password:has([aria-invalid=true]) { border-color: #e08a95; box-shadow: 0 0 0 3px #d1294710; }
+.password input { padding: 0; color: #172339; outline: none; border: 0; flex: 1; height: 46px; min-width: 0; font-size: 16px; }
+.password input::placeholder { font-size: 14px; color: #8b99ad; }
+#reveal { width: 45px; height: 44px; }
+#reveal:hover { color: #2864ec; }
+#reveal[aria-pressed=false] .slash { display: none; }
+#error { color: #c53048; font-size: 13px; margin-top: 7px; }
+.remember { display: flex; width: fit-content; align-items: center; font-size: 13px; font-weight: 400; color: #52627a; margin: 19px 0 29px; gap: 8px; }
+.remember input { appearance: none; margin: 0; border: 1px solid #c4cddd; border-radius: 5px; width: 16px; height: 16px; display: grid; place-items: center; }
+.remember input:checked { border-color: #2864ec; background: #2864ec; }
+.remember input:checked::after { content: ""; width: 7px; height: 4px; border: solid #fff; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.submit { width: 100%; background: #2864ec; color: white; gap: 9px; height: 46px; border-radius: 10px; font-size: 15px; font-weight: 600; box-shadow: 0 3px 6px #285fee24; }
+.submit:hover { background: #1b55da; }
+.submit:disabled { opacity: .7; cursor: wait; }
+@media (max-width: 710px) {
+  body { padding: 16px; }
+  main { max-width: 428px; display: block; border-radius: 18px; }
+  .cover { flex-direction: row; align-items: center; position: relative; padding: 25px; overflow: hidden; }
+  .brand { gap: 7px; font-size: 19px; }
+  .brand img { width: 31px; height: 31px; }
+  .brand span { font-size: 14px; }
+  .art { position: absolute; width: 113px; right: 21px; top: -3px; }
+  form { padding: 30px 25px 36px; }
+  h1 { font-size: 23px; }
+  p { margin-bottom: 24px; }
+}
+@media (max-width: 355px) { .art { display: none; } }

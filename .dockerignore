@@ -1,0 +1,13 @@
+.env
+.env.*
+data/
+.venv/
+.tmp/
+.zcode/
+.git/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.db
+**/*.log

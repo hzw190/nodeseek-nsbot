@@ -1,0 +1,28 @@
+[Unit]
+Description=NodeSeek review console and worker
+After=network-online.target nodeseek-proxy.service
+Wants=network-online.target nodeseek-proxy.service
+
+[Service]
+User=nsbot
+Group=nsbot
+WorkingDirectory=/opt/nodeseek/app
+Environment=PYTHONPATH=/opt/nodeseek/app/src
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
+Environment=HOME=/opt/nodeseek/app/data
+Environment=NSBOT_UI_BASE_PATH=/nodeseek NSBOT_UI_SECURE_COOKIE=1
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/nodeseek/runtime/browsers
+Environment=LD_LIBRARY_PATH=/opt/nodeseek/runtime/chrome-libs/usr/lib/x86_64-linux-gnu
+ExecStart=/opt/nodeseek/venv/bin/python -m nsbot.cli run --no-browser
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/nodeseek/app/config /opt/nodeseek/app/data /opt/nodeseek/app/.env
+
+[Install]
+WantedBy=multi-user.target

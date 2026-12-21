@@ -1,0 +1,7 @@
+# 从你的“不发+建议”反馈中归纳出的规则，由 `nsbot feedback digest` 生成并等你确认后生效
+# 生成回复时会把这些条目注入提示词，避免重复被拒的风格
+
+updated_at: null
+avoid: []
+prefer: []
+notes: []

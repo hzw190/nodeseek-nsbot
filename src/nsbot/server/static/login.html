@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>NodeSeek回帖助手</title>
+  <link rel="icon" href="./static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./static/login.css">
+  <script src="./static/login.js" defer></script>
+</head>
+<body>
+<main>
+  <div class="cover">
+    <div class="brand"><img src="./static/logo.svg" width="38" height="38" alt="">NodeSeek<span>回帖助手</span></div>
+    <svg class="art" viewBox="0 0 400 354" aria-hidden="true">
+      <defs>
+        <linearGradient id="blue" x2=".8" y2="1"><stop stop-color="#75aeff"/><stop offset="1" stop-color="#285fed"/></linearGradient>
+        <linearGradient id="light" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#edf4ff"/></linearGradient>
+        <filter id="shade" x="-40%" y="-50%" width="190%" height="225%">
+          <feDropShadow dx="0" dy="15" stdDeviation="12" flood-color="#2858b5" flood-opacity=".17"/>
+        </filter>
+      </defs>
+      <g fill="none" stroke="#c3d9ff">
+        <circle cx="201" cy="166" r="150" stroke-dasharray="3 7"/>
+        <circle cx="201" cy="166" r="122"/>
+      </g>
+      <circle cx="201" cy="166" r="100" fill="#dcebff"/>
+      <g transform="rotate(-9 175 141)" filter="url(#shade)">
+        <path fill="url(#light)" stroke="#fff" stroke-width="3" d="M96 67h156q23 0 23 23v93q0 22-23 22h-98l-34 27q-8 5-8-4v-23H96q-22 0-22-22V90q0-23 22-23Z"/>
+        <circle cx="114" cy="107" r="19" fill="#a5c8ff"/>
+        <path d="M107 114v-14l14 14v-14" stroke="white" stroke-width="3.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path stroke="#b3cefe" stroke-width="10" stroke-linecap="round" d="M151 107h66"/>
+        <path stroke="#dbe8ff" stroke-width="10" stroke-linecap="round" d="M102 149h139m-139 26h71"/>
+      </g>
+      <g transform="rotate(8 254 200)" filter="url(#shade)">
+        <path fill="url(#blue)" d="M201 145h107q22 0 22 22v65q0 22-22 22h-10v22q0 9-8 4l-34-26h-55q-22 0-22-22v-65q0-22 22-22Z"/>
+        <g fill="white"><circle cx="222" cy="200" r="8"/><circle cx="254" cy="200" r="8"/><circle cx="286" cy="200" r="8"/></g>
+      </g>
+      <path stroke="#7eaaff" stroke-width="3" stroke-linecap="round" d="M57 209v13m-6.5-6.5h13m242-149v16m-8-8h16"/>
+      <circle cx="342" cy="116" r="5" fill="#86b1ff"/><circle cx="171" cy="282" r="5" fill="#92bcff"/>
+    </svg>
+  </div>
+  <form method="post" action="./api/login">
+    <h1>登录控制台</h1>
+    <p>请输入回帖助手的访问口令</p>
+    <label for="password">访问口令</label>
+    <div class="password">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/></svg>
+      <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="1024" placeholder="输入口令" autofocus>
+      <button type="button" id="reveal" aria-label="显示口令" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg>
+      </button>
+    </div>
+    <div role="alert" id="error" hidden></div>
+    <label class="remember"><input type="checkbox" id="remember" checked>在此设备上记住我 30 天</label>
+    <button class="submit" type="submit"><span>登录</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+  </form>
+</main>
+</body>
+</html>

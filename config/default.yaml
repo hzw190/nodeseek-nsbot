@@ -1,0 +1,114 @@
+mode: review
+site:
+  base_url: https://www.nodeseek.com
+  new_posts_url: https://www.nodeseek.com/?sortBy=postTime
+  comments_per_page: 10
+  timezone: Asia/Shanghai
+browser:
+  channel: chrome
+  user_agent: null
+monitor:
+  poll_interval_seconds:
+  - 60
+  - 180
+  feed_tabs:
+  - replyTime
+  feed_pages: 2
+  trigger_min_comments: 11
+  trigger_min_pages: 2
+  trigger_jitter_seconds:
+  - 30
+  - 180
+  stale_after_minutes: 120
+  watch_interval_seconds:
+  - 45
+  - 120
+  max_watch_posts: 300
+screening:
+  min_interest_score: 0.6
+  author_cooldown_hours: 24.0
+  max_context_comments: 25
+limits:
+  daily_draft_limit: 100
+  daily_publish_limit: 20
+  hourly_publish_limit: 20
+  burst_window_minutes: 10
+  burst_limit: 5
+  review_min_interval_seconds:
+  - 15
+  - 45
+  min_publish_interval_minutes:
+  - 6
+  - 25
+  ramp:
+    enabled: false
+    steps:
+    - from_day: 1
+      limit: 3
+    - from_day: 4
+      limit: 5
+    - from_day: 8
+      limit: 10
+    - from_day: 15
+      limit: 20
+    - from_day: 30
+      limit: 20
+generation:
+  candidates: 6
+  temperature: 0.95
+  max_length_chars: 25
+  short_reply_max_chars: 20
+  kaomoji_probability: 0.3
+  kaomoji_max_per_reply: 1
+  ai_taste_threshold: 0.55
+  ai_taste_soft_threshold: 0.35
+  dedupe_recent_count: 200
+  dedupe_jaccard_threshold: 0.5
+  dedupe_edit_ratio_threshold: 0.8
+  llm_judge_enabled: false
+llm:
+  timeout_seconds: 60.0
+  max_retries_per_provider: 1
+  model_catalog_url: https://api.999555999.com/v1/models
+  providers:
+  - name: deepseek-flash
+    type: openai
+    base_url: https://api.999555999.com/v1
+    base_url_env: null
+    api_key_env: API_AUTH_TOKEN
+    model: deepseek-v4.1-flash
+    model_env: null
+    enabled: true
+    extra_body: {}
+    timeout_seconds: null
+  - name: deepseek-pro
+    type: openai
+    base_url: https://api.999555999.com/v1
+    base_url_env: null
+    api_key_env: API_AUTH_TOKEN
+    model: deepseek-v4-pro
+    model_env: null
+    enabled: true
+    extra_body: {}
+    timeout_seconds: null
+  - name: gpt-fallback
+    type: openai
+    base_url: https://api.999555999.com/v1
+    base_url_env: null
+    api_key_env: API_BEARER_TOKEN
+    model: gpt-5.6-sol
+    model_env: null
+    enabled: true
+    extra_body: {}
+    timeout_seconds: null
+ui:
+  host: 127.0.0.1
+  port: 8765
+  auto_refresh_seconds: 5
+paths:
+  data_dir: data
+  db_path: data/nsbot.db
+  browser_profile_dir: data/browser_profile_chrome
+  storage_state_path: data/storage_state.json
+  log_dir: data/logs
+  stop_file: data/STOP

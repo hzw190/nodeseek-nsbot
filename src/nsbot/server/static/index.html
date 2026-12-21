@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>NodeSeek回帖助手</title>
+  <link rel="icon" href="./static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./static/console.css">
+  <link rel="stylesheet" href="./static/settings.css">
+  <script src="./static/console.js" defer></script>
+  <script src="./static/settings.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap head-inner">
+      <div class="brand"><img src="./static/logo.svg" width="36" height="36" alt="">NodeSeek<span>回帖助手</span></div>
+      <nav id="tabs" aria-label="控制台">
+        <button data-tab="pending" aria-current="page">待审核</button>
+        <button data-tab="queued">发布队列<span id="cnt-queued" class="count" hidden></span></button>
+        <button data-tab="published">已发送<span class="today-count">今日 <b id="today-sent">–</b></span></button>
+        <button data-tab="settings">设置</button>
+      </nav>
+      <div class="controls">
+        <button id="btn-refresh" class="icon-btn" title="刷新" aria-label="刷新数据"><i data-icon="refresh"></i></button>
+        <details id="account-menu">
+          <summary aria-label="账号与运行控制">
+            <span id="account" aria-hidden="true"></span>
+            <span id="run-state" class="run-state">连接中</span><i data-icon="down"></i>
+          </summary>
+          <div class="account-pop">
+            <strong id="account-name"></strong>
+            <small id="account-note"></small>
+            <button id="btn-pause" disabled>暂停运行</button>
+            <button id="btn-reset-circuit" hidden><i data-icon="shield"></i>手动解除熔断</button>
+            <button id="btn-logout"><i data-icon="logout"></i>退出登录</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="error" class="notice danger" role="alert" hidden></div>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="idle" hidden>
+      <div class="panel idle-main">
+        <img src="./static/inbox.svg" width="180" height="130" alt="">
+        <div id="idle-info"></div>
+      </div>
+      <section id="recent" class="panel" hidden>
+        <div class="row">
+          <h2>最近发送</h2>
+          <button class="soft-link" data-tab="published">查看全部<i data-icon="right"></i></button>
+        </div>
+        <div id="recent-list"></div>
+      </section>
+    </section>
+    <section id="inbox" aria-label="回帖审核">
+      <aside class="panel sidebar">
+        <div class="side-head">
+          <div class="row">
+            <h1><span id="list-title">待审核</span><span class="count" id="cnt-pending">0</span></h1>
+            <label class="sort"><i data-icon="sort"></i>
+              <select id="sort" aria-label="排序方式">
+                <option value="latest" selected>最新优先</option>
+                <option value="oldest">最早优先</option>
+                <option value="score">高分优先</option>
+              </select>
+              <i data-icon="down"></i>
+            </label>
+          </div>
+          <div class="search">
+            <i data-icon="search"></i>
+            <input type="search" placeholder="搜索帖子、作者或回复" id="search" aria-label="搜索帖子、作者或回复" autocomplete="off">
+            <kbd>/</kbd>
+          </div>
+          <button id="restore" class="soft-link" hidden></button>
+        </div>
+        <div id="draft-list" aria-label="草稿列表"></div>
+        <div id="monitor"></div>
+      </aside>
+      <section class="panel detail" id="detail" aria-label="帖子与回复">
+        <div class="empty" role="status">正在加载草稿…</div>
+      </section>
+    </section>
+    <section id="tab-published" hidden aria-label="已发送"></section>
+    <section id="tab-settings" hidden aria-label="设置"></section>
+    <footer>
+      <span><i data-icon="shield"></i>已登录控制台<span id="mode"></span></span>
+      <span id="sync"></span>
+    </footer>
+  </main>
+  <dialog id="reject" aria-labelledby="reject-title">
+    <div class="row">
+      <h2 id="reject-title">不发送这条回复</h2>
+      <button class="icon-btn" data-close aria-label="关闭"><i data-icon="x"></i></button>
+    </div>
+    <p>可以选择一个原因或留下建议，帮助改进以后的草稿。</p>
+    <div id="tags" role="group" aria-label="不发原因"></div>
+    <textarea class="suggest" rows="3" maxlength="1000" placeholder="改进建议（选填）" aria-label="改进建议"></textarea>
+    <div class="dialog-actions">
+      <button class="btn" data-close>取消</button>
+      <button class="btn destructive" id="reject-confirm">确认不发</button>
+    </div>
+    <div id="reject-error" role="alert"></div>
+  </dialog>
+  <dialog id="img-modal" aria-label="图片预览">
+    <button class="icon-btn" data-close aria-label="关闭预览"><i data-icon="x"></i></button>
+    <img id="img-modal-img" alt="" referrerpolicy="no-referrer">
+    <div id="img-modal-cap"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>
