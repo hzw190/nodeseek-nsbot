@@ -567,7 +567,7 @@ def cmd_ui(config: str | None = CONFIG_OPT, port: int | None = typer.Option(None
 
 @app.command("pause")
 def cmd_pause(config: str | None = CONFIG_OPT, reason: str = typer.Option("命令行暂停", help="原因")):
-    """立即暂停（写入 data/STOP，并标记暂停）：停止抓取/生成/发布。"""
+    """暂停监测与生成（写入 data/STOP）：已确认的回复仍会继续发布。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
     from .store.db import session_scope
@@ -575,13 +575,13 @@ def cmd_pause(config: str | None = CONFIG_OPT, reason: str = typer.Option("命�
 
     with session_scope(factory) as session:
         set_paused(cfg, session, True, reason)
-    console.print(f"[yellow]已暂停[/yellow]（data/STOP 已写入）。恢复：uv run nsbot resume")
+    console.print(f"[yellow]已暂停监测与生成[/yellow]（data/STOP 已写入，发布队列不受影响）。恢复：uv run nsbot resume")
     engine.dispose()
 
 
 @app.command("resume")
 def cmd_resume(config: str | None = CONFIG_OPT):
-    """恢复运行（清除暂停标志与 data/STOP）。"""
+    """恢复监测与生成（清除暂停标志与 data/STOP）。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
     from .store.db import session_scope

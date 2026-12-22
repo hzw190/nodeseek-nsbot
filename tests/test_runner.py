@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import time
 
+from nsbot.pipeline import publish as pub
 from nsbot.pipeline.runner import Runner
 from nsbot.store.db import session_scope
 from nsbot.store.models import Draft, Post
 from nsbot.store.repo import set_paused
 
-from .conftest import make_post
+from .conftest import make_draft, make_post
 from .test_generator import GOOD, FakeLLM
+from .test_publish import FakeClient, _detail
 
 
 class DummyClient:
@@ -46,6 +48,26 @@ def test_runner_generates_due_and_respects_pause(db, cfg):
         assert s.get(Post, 5001).status == "drafted"
         # 没有已批准草稿，不会触发发布
         assert s.query(Draft).filter(Draft.status.in_(["approved", "queued", "published"])).count() == 0
+
+
+def test_runner_publishes_while_paused(db, cfg, monkeypatch):
+    engine, factory = db
+    monkeypatch.setattr(pub, "jitter_sleep", lambda *a, **k: 0.0)
+    monkeypatch.setattr(pub, "_try_browser_submit", lambda cfg, pid, content: (None, "disabled in tests"))
+    with session_scope(factory) as s:
+        make_post(s, post_id=5003, status="drafted", comment_count=12, page_count=2, floor_count=12)
+        make_draft(s, draft_id="paused-1", post_id=5003, status="approved", text="够用就别升了")
+        set_paused(cfg, s, True, "test-pause")
+    client = FakeClient(detail=_detail(5003, [0, 11, 12], page=2, page_count=2))
+    runner = Runner(cfg, factory, llm=FakeLLM([]), client=client)
+    runner._next_poll = time.monotonic() + 9999
+    runner._next_login_check = time.monotonic() + 9999
+    runner._loop_once()
+    with session_scope(factory) as s:
+        d = s.get(Draft, "paused-1")
+        assert d.status == "published"
+        assert s.get(Post, 5003).status == "replied"
+    assert client.submit_calls == [(5003, "够用就别升了")]
 
 
 def test_runner_skips_ineligible_post(db, cfg):

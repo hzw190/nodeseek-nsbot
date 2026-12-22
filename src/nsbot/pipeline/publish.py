@@ -95,14 +95,12 @@ def can_publish_now(
     *,
     now_utc: datetime | None = None,
 ) -> tuple[bool, str]:
-    """发送队列闸门：暂停/熔断/日限额/小时限额/短时截流/最小随机间隔。
+    """发送队列闸门：熔断/日限额/小时限额/短时截流/最小随机间隔。
 
-    发布不限制时间段。确认发送的接口只负责入队（立即返回），真正的发送和验证都在后台队列里按这里限流。
+    发布不限制时间段，也不受「暂停运行」影响：暂停只停止监测与生成，已确认的回复仍会按队列发送。
+    确认发送的接口只负责入队（立即返回），真正的发送和验证都在后台队列里按这里限流。
     """
     now_utc = now_utc or utcnow_naive()
-    paused, reason = is_paused(cfg, session)
-    if paused:
-        return False, f"paused: {reason}"
     circuit = circuit_status(session)
     if circuit.get("open"):
         return False, f"circuit_open: {circuit.get('reason')}"

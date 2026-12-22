@@ -16,7 +16,7 @@ from nsbot.site.client import BlockedError, SubmitError
 from nsbot.site.parsers import CommentData, PostDetail
 from nsbot.store.db import session_scope
 from nsbot.store.models import Draft, Post, PublishedReply
-from nsbot.store.repo import circuit_status, get_daily, today_str
+from nsbot.store.repo import circuit_status, get_daily, set_paused, today_str
 from nsbot.timeutil import to_local, utcnow_naive
 
 from .conftest import make_draft, make_post
@@ -226,6 +226,11 @@ def test_can_publish_now_limits(db, cfg):
         # 任何时间都可以发布
         ok, reason = can_publish_now(s, cfg)
         assert ok, reason
+        # 「暂停运行」只暂停监测与生成，不影响已确认回复的发布
+        set_paused(cfg, s, True, "test")
+        ok, reason = can_publish_now(s, cfg)
+        assert ok, reason
+        set_paused(cfg, s, False)
 
         # 刚发过一条：review 和 auto 都要等最小随机间隔（发布进队列，后台限流发送）
         make_post(s, post_id=1009, status="replied")

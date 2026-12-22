@@ -118,11 +118,10 @@
     return r.json();
   }
 
-  // 发布不受时间限制；review 模式下手动确认的草稿立即发布。
+  // 发布不受时间限制，也不受「暂停运行」影响；review 模式下手动确认的草稿立即发布。
   function publishState(q) {
     if (q.can_publish) return "可发布";
     const reason = q.can_publish_reason || "";
-    if (q.paused) return "已暂停";
     if (q.circuit?.open) return "已熔断";
     if (reason.startsWith("daily_limit")) return "已达每日发布上限";
     if (reason.startsWith("hourly_limit")) return "已达每小时发布上限";
@@ -132,14 +131,16 @@
   }
   function renderHeader() {
     const st = state.stats, q = st.queue, t = st.today, lg = st.login || {};
-    const stopped = st.paused || st.circuit?.open;
+    const warn = st.paused || st.circuit?.open;
     const run = $("#run-state");
     run.textContent = st.paused ? "已暂停" : st.circuit?.open ? "已熔断" : "运行中";
-    run.title = st.paused ? st.pause_reason || "监测与发布已暂停" : run.textContent;
-    run.className = "run-state " + (stopped ? "warn" : "ok");
+    run.title = st.paused
+      ? `${st.pause_reason || "监测与生成已暂停"}（发布队列继续运行）`
+      : run.textContent;
+    run.className = "run-state " + (warn ? "warn" : "ok");
     const pause = $("#btn-pause");
     pause.innerHTML = st.paused ? icon("play") + "恢复运行" : icon("pause") + "暂停运行";
-    pause.title = st.paused ? "恢复监测和发布" : "暂停监测和发布";
+    pause.title = st.paused ? "恢复监测与生成（发布队列不受影响）" : "暂停监测与生成，已确认的回复继续发布";
     pause.disabled = state.busy.has("pause");
     const user = lg.name || "已登录";
     $("#account").innerHTML = lg.logged_in
@@ -147,7 +148,8 @@
       : `<span class="userpic guest">${icon("user")}</span>`;
     $("#account").title = lg.logged_in ? `已登录 · ${user}` : (lg.detail || "未确认登录");
     $("#account-name").textContent = lg.logged_in ? user : "未确认登录";
-    $("#account-note").textContent = st.paused ? run.title : publishState(q);
+    const queueState = publishState(q);
+    $("#account-note").textContent = st.paused ? `监测与生成已暂停 · ${queueState}` : queueState;
     $("#btn-reset-circuit").hidden = !st.circuit?.open;
     const count = q.queued + q.publishing;
     $("#cnt-queued").hidden = !count;
@@ -164,7 +166,7 @@
       notices.push(networkIssue ? "服务器暂时无法连接 NodeSeek，论坛登录状态尚未确认" :
         `尚未确认论坛登录，${lg.detail || "请检查登录状态"}`);
     }
-    if (!stopped && !q.can_publish) notices.push(publishState(q));
+    if (!st.circuit?.open && !q.can_publish) notices.push(publishState(q));
     $("#notice").hidden = !notices.length;
     $("#notice").textContent = notices.join(" · ");
 
@@ -199,7 +201,7 @@
       : "审核通过的回复会进入发布队列，发布后可在「已发送」查看。";
     let info;
     if (pending()) {
-      const base = st.paused ? "监测已暂停" : "观察中 " + (st.posts_by_status.watching || 0) + " 帖";
+      const base = st.paused ? "已暂停运行" : "观察中 " + (st.posts_by_status.watching || 0) + " 帖";
       const eligible = st.posts_by_status.eligible || 0;
       const capReached = t.drafted >= t.draft_limit;
       const draftInfo = capReached
@@ -252,7 +254,7 @@
     }
     const st = state.stats;
     $("#monitor").innerHTML = pending()
-      ? `${icon("activity")}${st.paused ? "监测已暂停" : "观察中 " + (st.posts_by_status.watching || 0) + " 帖"}<span>${st.mode === "auto" ? "全自动" : "逐条审核"}</span>`
+      ? `${icon("activity")}${st.paused ? "已暂停运行" : "观察中 " + (st.posts_by_status.watching || 0) + " 帖"}<span>${st.mode === "auto" ? "全自动" : "逐条审核"}</span>`
       : `${icon("clock")}${esc(publishState(st.queue))}<span>发布中 ${st.queue.publishing} 条</span>`;
     $("#list-title").textContent = pending() ? "待审核" : "发布队列";
     $("#cnt-pending").textContent = list.length;
@@ -563,7 +565,7 @@
     if (!state.stats) return;
     const pause = button.id === "btn-pause";
     const next = !state.stats.paused;
-    if (pause && next && !confirm("暂停后将停止监测、生成和发布，已入队的草稿会保留。确认暂停吗？")) return;
+    if (pause && next && !confirm("暂停后只停止监测与生成，已确认的回复仍会继续发布。确认暂停吗？")) return;
     if (!pause && !confirm("请先确认已排除风控或登录问题。继续解除熔断吗？")) return;
     const key = pause ? "pause" : "reset-circuit";
     if (state.busy.has(key)) return;
@@ -571,7 +573,7 @@
     button.disabled = true;
     try {
       await api(key, pause ? { paused: next, reason: next ? "控制台手动暂停" : "" } : {});
-      toast(pause ? (next ? "已暂停" : "已恢复运行") : "熔断已解除");
+      toast(pause ? (next ? "已暂停监测与生成" : "已恢复运行") : "熔断已解除");
       await refresh();
     } catch (err) { toast("操作失败 · " + err.message); }
     finally { state.busy.delete(key); button.disabled = false; }

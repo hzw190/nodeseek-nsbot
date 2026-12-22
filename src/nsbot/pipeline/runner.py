@@ -94,20 +94,20 @@ class Runner:
         # 只读检查，不持锁
         with session_scope(self.session_factory) as session:
             paused, _ = is_paused(self.cfg, session)
-            if paused:
-                return
             if circuit_status(session).get("open"):
                 return
 
         self._check_login_if_due()
 
-        mono = time.monotonic()
-        if mono >= self._next_poll:
-            self._poll_and_watch()
-            lo, hi = self.cfg.monitor.poll_interval_seconds
-            self._next_poll = time.monotonic() + self._rng.uniform(min(lo, hi), max(lo, hi))
+        # 暂停只停止监测与生成；已确认 / 已排队的回复仍按限额继续发布。
+        if not paused:
+            mono = time.monotonic()
+            if mono >= self._next_poll:
+                self._poll_and_watch()
+                lo, hi = self.cfg.monitor.poll_interval_seconds
+                self._next_poll = time.monotonic() + self._rng.uniform(min(lo, hi), max(lo, hi))
 
-        self._generate_due()
+            self._generate_due()
 
         # 发布队列：每轮最多处理一条；不满足限流条件时直接跳过。会话内部在每次网络请求前都会 commit 释放锁
         with session_scope(self.session_factory) as session:
