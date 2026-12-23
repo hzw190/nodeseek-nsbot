@@ -46,7 +46,7 @@ uv run nsbot ui
 
 ### 配置模型
 
-在「设置 → API 与模型」里，先把 API 基础地址和模型目录地址换成你使用的服务，再填写模型名和对应的密钥，保存更改。接口需兼容 OpenAI Chat Completions，并支持 JSON 输出。[查看配置示例](docs/guide.md#模型接入)
+在「设置 → API 与模型」里添加一个或多个模型服务，填写 Base URL 和 API Key 后可测试获取可用模型，勾选要使用的模型加入候选列表，并调整候选模型的调用顺序。接口需兼容 OpenAI Chat Completions 与 `/models`，并支持 JSON 输出。[查看配置示例](docs/guide.md#模型接入)
 
 ### 用浏览器插件导入 Cookie
 

@@ -219,3 +219,100 @@
 @media (max-height: 640px) and (min-width: 761px) {
   .settings-nav { position: static; }
 }
+
+/* API 与模型 */
+.llm-endpoints { display: grid; gap: 14px; margin-top: 16px; }
+.llm-endpoint {
+  padding: 18px; border: 1px solid #dbe2ed; border-radius: 12px;
+  background: #fbfcff; box-shadow: 0 1px 2px #17335f08;
+  transition: border-color .15s, box-shadow .15s;
+}
+.llm-endpoint:focus-within { border-color: #b7cdf8; box-shadow: 0 0 0 3px #2b6efa0d; }
+.llm-endpoint-head { justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.llm-endpoint-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.llm-badge {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+  max-width: 170px; border-radius: 7px; background: #eaf2ff; color: #1d57ca;
+  font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.llm-endpoint-index { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.llm-endpoint .text-action { margin: 0; color: #8795a9; }
+.llm-endpoint .text-action:hover { color: #c14a57; background: #fff1f2; }
+.llm-endpoint-fields { margin-top: 0; }
+.llm-endpoint-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.llm-test-btn { height: 36px; padding: 0 13px; border-radius: 8px; gap: 6px; font-size: 13px; }
+.llm-test-btn .icon { width: 15px; height: 15px; }
+.llm-test-status { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: var(--muted); font-size: 13px; }
+.llm-test-status .icon { width: 15px; height: 15px; flex: none; }
+.llm-test-status.ok { color: #24744b; }
+.llm-test-status.error { color: var(--danger); }
+.llm-test-status.loading .icon { animation: llm-spin 1s linear infinite; }
+@keyframes llm-spin { to { transform: rotate(360deg); } }
+.llm-endpoint > .llm-test-status { margin-top: 14px; }
+.llm-models { margin-top: 14px; padding-top: 14px; border-top: 1px dashed #dfe6f0; }
+.llm-models-head { justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.llm-models-title { display: inline-flex; align-items: center; gap: 7px; color: #3d4b62; font-size: 13px; font-weight: 600; }
+.llm-filter {
+  display: flex; align-items: center; gap: 6px; width: 180px; height: 32px; padding: 0 10px;
+  border: 1px solid #dbe2ed; border-radius: 8px; background: #fff; color: #8b99ae;
+}
+.llm-filter:focus-within { border-color: #729fff; box-shadow: 0 0 0 3px #2b6efa12; }
+.llm-filter .icon { width: 15px; height: 15px; flex: none; }
+.llm-filter input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 12px; }
+.llm-model-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  max-height: 280px; overflow: auto; padding: 1px; scrollbar-width: thin;
+}
+.llm-model-option {
+  position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px;
+  padding: 0 10px; border: 1px solid #e3e9f2; border-radius: 8px; background: #fff;
+  color: #3d4b62; font-size: 13px; cursor: pointer; transition: border-color .15s, background .15s;
+}
+.llm-model-option:hover { border-color: #a8c5f9; background: #f8fbff; }
+.llm-model-option:has(input:checked) { border-color: #9cbcff; background: #f2f7ff; color: #1d57ca; }
+.llm-model-option:has(input:focus-visible) { outline: 3px solid #b2caff; outline-offset: 2px; }
+.llm-model-option input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.llm-model-check {
+  display: grid; place-items: center; width: 16px; height: 16px; flex: none;
+  border: 1px solid #c9d5e6; border-radius: 5px; background: #fff; color: transparent; transition: all .15s;
+}
+.llm-model-check .icon { width: 11px; height: 11px; stroke-width: 3; }
+.llm-model-option:has(input:checked) .llm-model-check { background: var(--blue); border-color: var(--blue); color: #fff; }
+.llm-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llm-add-btn {
+  margin-top: 14px; height: 38px; padding: 0 13px; border-color: #c7daff; border-radius: 9px;
+  background: #f5f9ff; color: #205fe4; font-size: 13px; gap: 6px;
+}
+.llm-add-btn:hover:not(:disabled) { background: #eaf2ff; border-color: #9ebfff; }
+.llm-add-btn .icon { width: 15px; height: 15px; }
+.llm-empty {
+  display: flex; align-items: center; gap: 10px; padding: 18px;
+  border: 1px dashed #cfdaea; border-radius: 10px; background: #fbfdff; color: var(--muted); font-size: 13px;
+}
+.llm-empty .icon { width: 18px; height: 18px; flex: none; color: #8ba3c7; }
+.llm-candidates { display: grid; gap: 8px; margin-top: 14px; }
+.llm-candidate {
+  display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 7px 8px 7px 10px;
+  border: 1px solid #dbe2ed; border-radius: 10px; background: #fff;
+  transition: border-color .15s, box-shadow .15s;
+}
+.llm-candidate:hover { border-color: #b8cdf6; box-shadow: 0 2px 8px #1b4b9a0d; }
+.llm-order {
+  display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px;
+  background: #f0f4fa; color: #61728b; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.llm-candidate-model { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #26374f; font-size: 14px; }
+.llm-candidate-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.llm-candidate-actions .icon-btn { width: 30px; height: 30px; border-radius: 7px; }
+.llm-candidate-actions .icon-btn .icon { width: 15px; height: 15px; }
+.llm-candidate-actions .icon-btn:disabled { opacity: .3; }
+.llm-candidate-actions .icon-btn:hover:not(:disabled) { background: #eef4ff; color: var(--blue); }
+.llm-candidate-actions .icon-btn.danger:hover:not(:disabled) { background: #fff1f2; color: var(--danger); }
+@media (max-width: 760px) {
+  .llm-endpoint { padding: 14px; }
+  .llm-endpoint-fields { grid-template-columns: 1fr; }
+  .llm-model-grid { grid-template-columns: 1fr; max-height: 240px; }
+  .llm-filter { width: 145px; }
+  .llm-candidate { gap: 7px; padding-left: 8px; }
+  .llm-candidate-model { font-size: 13px; }
+}

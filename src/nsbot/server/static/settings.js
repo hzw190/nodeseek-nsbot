@@ -16,7 +16,7 @@
     ["quick", "message", "短评词库"],
     ["models", "cpu", "API 与模型"],
   ];
-  let settings, busy = false, current = "limits", baseline, bulkTarget, catalog;
+  let settings, busy = false, current = "limits", baseline, bulkTarget, llm;
   const get = (obj, path) => path.split(".").reduce((item, key) => item?.[key], obj);
   const binding = (sec, path) => `data-s="${sec}" data-p="${esc(path)}"`;
   const section = (name, content, desc = "") => `<section class="setting-block">
@@ -217,61 +217,182 @@
         </div>`).join("");
   }
 
-  function modelsPanel() {
-    const llm = settings.config.llm, providers = llm.providers;
-    const endpoint = (id, value, title) => `<div class="setting-control"><input id="${id}" type="url"
-      aria-label="${title}" required placeholder="https://" value="${esc(value)}"></div>`;
-    const model = (provider, i) => {
-      const label = ["首选模型","次选模型","兜底模型"][i] || provider.name;
-      return field(label, `<div class="setting-control">
-        <input type="text" data-provider="${i}" aria-label="${esc(label)}" required value="${esc(provider.model)}">
-        <span class="model-menu"></span></div>`, provider.name);
+  // ---------- API 与模型 ----------
+  const PUBLIC_SUFFIXES = new Set(["com.cn","net.cn","org.cn","gov.cn","edu.cn","co.uk","org.uk","ac.uk","co.jp","ne.jp","com.au","com.hk","com.tw","com.sg"]);
+  const HOST_PREFIXES = new Set(["www","api","v1","chat","openai","llm","ai","gateway","proxy"]);
+  function providerLabel(url) {
+    let host = "";
+    try { host = new URL(url).hostname.toLowerCase().replace(/^\.+|\.+$/g, ""); } catch (_) { host = ""; }
+    if (!host) return "新服务";
+    if (/^[\d.]+$/.test(host) || host.includes(":")) return host;
+    const parts = host.split(".").filter(Boolean);
+    if (!parts.length) return host;
+    let rest = parts;
+    if (parts.length >= 2) {
+      const suffix = parts.slice(-2).join(".");
+      rest = PUBLIC_SUFFIXES.has(suffix) ? parts.slice(0, -2) : parts.slice(0, -1);
+    }
+    while (rest.length > 1 && HOST_PREFIXES.has(rest[0])) rest = rest.slice(1);
+    return rest[rest.length - 1] || parts[0] || host;
+  }
+  function newLlmState() {
+    const cfg = settings.config.llm || {};
+    return {
+      endpoints: (cfg.endpoints || []).map(e => ({
+        id: e.id, base_url: e.base_url || "", api_key_env: e.api_key_env || "",
+        key: "", models: null, testedBase: "", status: "", error: "", loading: false,
+      })),
+      candidates: (cfg.candidates || []).map(c => ({
+        endpoint_id: c.endpoint_id, model: c.model, enabled: c.enabled !== false,
+        extra_body: c.extra_body || {}, timeout_seconds: c.timeout_seconds ?? null,
+      })),
     };
-    const token = (title, key) => field(title, `<div class="setting-control">${icon("key")}
-      <input type="password" ${binding("env",key)} autocomplete="new-password" aria-label="${title}"
-      placeholder="${settings.env[key]?.configured ? "已配置，留空保持不变" : "未配置"}"></div>`);
-    return section("接口地址", grid(
-      field("API 基础地址",endpoint("api-base-url", providers[0]?.base_url, "API 基础地址")) +
-      field("模型目录地址",endpoint("api-catalog-url", llm.model_catalog_url, "模型目录地址")), 2
-    )) + `<section class="setting-block">
-      <div class="row"><h3>模型调用顺序</h3>
-        <button id="btn-settings-catalog" class="text-action">${icon("refresh")}获取可用模型</button></div>
-      <p class="help" id="catalog-status" role="status">使用已保存的地址和密钥获取模型，也可以直接输入模型名称。</p>
-      ${grid(providers.map(model).join(""))}</section>` +
-      section("API 密钥", grid(
-        token("DeepSeek","API_AUTH_TOKEN") + token("GPT","API_BEARER_TOKEN"), 2
-      ), "密钥只保存到本机 .env 文件，留空保留原值。") +
-      section("请求策略",grid(
+  }
+  function syncLlmDom() {
+    if (!llm) return;
+    $$("[data-llm-endpoint]").forEach(card => {
+      const ep = llm.endpoints.find(e => e.id === card.dataset.llmEndpoint);
+      if (!ep) return;
+      const base = $("[data-llm-base]", card);
+      const key = $("[data-llm-key]", card);
+      if (base) ep.base_url = base.value.trim();
+      if (key) ep.key = key.value.trim();
+    });
+    const timeout = $('[data-p="llm.timeout_seconds"]');
+    const retries = $('[data-p="llm.max_retries_per_provider"]');
+    if (timeout && timeout.value !== "") settings.config.llm.timeout_seconds = Number(timeout.value);
+    if (retries && retries.value !== "") settings.config.llm.max_retries_per_provider = Number(retries.value);
+  }
+  function endpointLabel(ep) { return ep ? providerLabel(ep.base_url) : "未知服务"; }
+  function endpointCard(ep, index) {
+    const label = endpointLabel(ep);
+    const envInfo = settings.env[ep.api_key_env] || {};
+    const placeholder = envInfo.configured
+      ? `已配置（${envInfo.hint || "已保存"}），留空保持不变`
+      : "未配置，输入 API Key";
+    let body = "";
+    if (ep.status === "loading") {
+      body = `<p class="llm-test-status loading" role="status">${icon("refresh")}正在测试接口并获取模型…</p>`;
+    } else if (ep.status === "error") {
+      body = `<p class="llm-test-status error" role="alert">${esc(ep.error || "测试失败")}</p>`;
+    } else if (ep.status === "ok") {
+      const models = ep.models || [];
+      const selected = new Set(llm.candidates.filter(c => c.endpoint_id === ep.id).map(c => c.model));
+      body = `<div class="llm-models">
+        <div class="row llm-models-head">
+          <span class="llm-models-title">可用模型<span class="num">${models.length}</span></span>
+          ${models.length > 8 ? `<label class="llm-filter">${icon("search")}<input type="search" data-llm-filter="${esc(ep.id)}" placeholder="筛选模型" aria-label="筛选 ${esc(label)} 的模型" autocomplete="off"></label>` : ""}
+        </div>
+        ${models.length ? `<div class="llm-model-grid">${models.map(m => `<label class="llm-model-option" data-model="${esc(m)}">
+          <input type="checkbox" data-llm-model data-llm-endpoint-id="${esc(ep.id)}" value="${esc(m)}" ${selected.has(m) ? "checked" : ""}>
+          <span class="llm-model-check">${icon("check")}</span><span class="llm-model-name">${esc(m)}</span></label>`).join("")}</div>`
+          : `<p class="help">接口返回的模型列表为空，请确认该服务支持 OpenAI 的 /models 接口。</p>`}
+      </div>`;
+    }
+    return `<article class="llm-endpoint" data-llm-endpoint="${esc(ep.id)}">
+      <div class="row llm-endpoint-head">
+        <div class="llm-endpoint-title">
+          <span class="llm-badge">${esc(label)}</span>
+          <span class="llm-endpoint-index">服务 ${index + 1}</span>
+        </div>
+        <button class="text-action" type="button" data-llm-remove-endpoint="${esc(ep.id)}">${icon("x")}移除</button>
+      </div>
+      <div class="form-grid cols-2 llm-endpoint-fields">
+        ${field("Base URL", `<div class="setting-control">${icon("link")}<input type="url" data-llm-base aria-label="${esc(label)} Base URL" required placeholder="https://api.example.com/v1" value="${esc(ep.base_url)}" spellcheck="false"></div>`)}
+        ${field("API Key", `<div class="setting-control">${icon("key")}<input type="password" data-llm-key data-s="env" data-p="${esc(ep.api_key_env)}" aria-label="${esc(label)} API Key" autocomplete="new-password" placeholder="${esc(placeholder)}" value="${esc(ep.key)}"></div>`, "保存在本机 .env，留空保持原值。")}
+      </div>
+      <div class="llm-endpoint-actions">
+        <button class="btn llm-test-btn" type="button" data-llm-test="${esc(ep.id)}" ${ep.loading ? "disabled" : ""}>${icon("refresh")}${ep.loading ? "测试中…" : "测试并获取模型"}</button>
+        ${ep.status === "ok" ? `<span class="llm-test-status ok">${icon("check")}连接成功，发现 ${ep.models?.length || 0} 个模型</span>` : ""}
+      </div>
+      ${body}
+    </article>`;
+  }
+  function candidatesHtml() {
+    if (!llm || !llm.candidates.length) {
+      return `<div class="llm-empty">${icon("layers")}<span>还没有候选模型，先在上方测试服务并勾选要使用的模型。</span></div>`;
+    }
+    return llm.candidates.map((c, i) => {
+      const ep = llm.endpoints.find(e => e.id === c.endpoint_id);
+      const label = endpointLabel(ep);
+      return `<div class="llm-candidate" data-llm-candidate="${i}">
+        <span class="llm-order" aria-hidden="true">${i + 1}</span>
+        <span class="llm-badge" title="${esc(ep?.base_url || "")}">${esc(label)}</span>
+        <span class="llm-candidate-model" title="${esc(c.model)}">${esc(c.model)}</span>
+        <span class="llm-candidate-actions">
+          <button class="icon-btn" type="button" data-llm-up="${i}" aria-label="上移 ${esc(c.model)}" title="上移" ${i === 0 ? "disabled" : ""}>${icon("up")}</button>
+          <button class="icon-btn" type="button" data-llm-down="${i}" aria-label="下移 ${esc(c.model)}" title="下移" ${i === llm.candidates.length - 1 ? "disabled" : ""}>${icon("down")}</button>
+          <button class="icon-btn danger" type="button" data-llm-remove-candidate="${i}" aria-label="移除 ${esc(c.model)}" title="移除">${icon("x")}</button>
+        </span>
+      </div>`;
+    }).join("");
+  }
+  function modelsPanel() {
+    const endpoints = llm?.endpoints || [];
+    const cards = endpoints.length
+      ? endpoints.map(endpointCard).join("")
+      : `<div class="llm-empty">${icon("link")}<span>还没有添加模型服务。点击下方按钮添加一个 OpenAI 兼容接口。</span></div>`;
+    return section("模型服务",
+      `<div class="llm-endpoints">${cards}</div>
+       <button class="btn llm-add-btn" type="button" data-llm-add-endpoint>${icon("plus")}添加服务商</button>`,
+      "支持多个 Base URL，每个服务可填写独立的 API Key；密钥只保存到本机 .env 文件。") +
+      section("候选模型", `<div id="llm-candidates" class="llm-candidates">${candidatesHtml()}</div>`,
+        "按从上到下的顺序依次尝试，失败时自动切换到下一个模型；重名模型通过提供商标签区分。") +
+      section("请求策略", grid(
         number("llm.timeout_seconds","请求超时","秒",1,600,{step:"any"}) +
-        number("llm.max_retries_per_provider","单个模型失败重试","次",0),2
+        number("llm.max_retries_per_provider","单个模型失败重试","次",0,10), 2
       ));
   }
-  function applyCatalog() {
-    if (!catalog) return;
-    const groups = catalog.groups;
-    $("#catalog-status").textContent = groups.map(g =>
-      `${g.env === "API_AUTH_TOKEN" ? "DeepSeek" : "GPT"} · ${g.ok ? g.models.length + " 个模型" : g.error || "获取失败"}`
-    ).join("　");
-    $$("[data-provider]").forEach(input => {
-      const provider = settings.config.llm.providers[input.dataset.provider];
-      const options = groups.find(g => g.env === provider.api_key_env)?.models || [];
-      input.nextElementSibling.innerHTML = options.length ? select("选择" + provider.name, "data-model-select",
-        [["","选择模型"],...options.map(name => [name,name])],"") : "";
+  function renderModelsPanel() {
+    const panel = $("#settings-models");
+    if (!panel) return;
+    panel.innerHTML = modelsPanel();
+    syncModelCheckboxes();
+  }
+  function renderLlmCandidates() {
+    const box = $("#llm-candidates");
+    if (box) box.innerHTML = candidatesHtml();
+    syncModelCheckboxes();
+  }
+  function syncModelCheckboxes() {
+    if (!llm) return;
+    const selected = new Set(llm.candidates.map(c => `${c.endpoint_id}\u0000${c.model}`));
+    $$("[data-llm-model]").forEach(input => {
+      input.checked = selected.has(`${input.dataset.llmEndpointId}\u0000${input.value}`);
     });
   }
-  async function loadCatalog() {
-    const button = $("#btn-settings-catalog");
-    button.disabled = true;
-    $("#catalog-status").textContent = "正在读取已保存接口的模型列表…";
+  async function testLlmEndpoint(id) {
+    syncLlmDom();
+    const ep = llm.endpoints.find(e => e.id === id);
+    if (!ep) return;
+    const base = (ep.base_url || "").trim();
+    if (!base) {
+      ep.status = "error"; ep.error = "请先填写 Base URL";
+      renderModelsPanel();
+      return;
+    }
+    ep.loading = true; ep.status = "loading"; ep.error = "";
+    renderModelsPanel();
+    let res;
     try {
-      catalog = await api("settings/catalog");
-      applyCatalog();
+      res = await api("settings/llm/models", { base_url: base, api_key: ep.key || "", api_key_env: ep.api_key_env });
     } catch (e) {
-      $("#catalog-status").textContent = "获取失败 · " + e.message;
-    } finally { button.disabled = false; }
+      res = { ok: false, error: e.message };
+    }
+    const current = llm.endpoints.find(e => e.id === id);
+    if (!current) return;
+    current.loading = false;
+    if (res && res.ok) {
+      current.status = "ok"; current.models = res.models || [];
+      current.testedBase = base.replace(/\/+$/, ""); current.error = "";
+    } else {
+      current.status = "error"; current.error = (res && res.error) || "测试失败"; current.models = null;
+    }
+    renderModelsPanel();
   }
 
   function render() {
+    llm = newLlmState();
     const panels = { limits: publishPanel, monitor: monitorPanel, checkin: checkinPanel, boards: boardPanel, keywords: keywordsPanel,
       generation: generationPanel, persona: personaPanel, quick: quickPanel, models: modelsPanel };
     root.innerHTML = `<div class="settings-layout">
@@ -303,7 +424,6 @@
       <div class="dialog-actions"><span id="bulk-count"></span><button class="btn" data-close>取消</button>
         <button class="btn primary" id="bulk-apply">应用到列表</button></div>
     </dialog>`;
-    applyCatalog();
     updateBoards();
     syncCheckinMode();
     $$("[data-quick]").forEach(updateFallback);
@@ -403,6 +523,7 @@
     obj[last] = value;
   }
   function collect() {
+    syncLlmDom();
     const payload = { config: {}, interests: {}, persona: {}, quick_replies: {}, env: {} };
     $$("[data-s]").forEach(el => {
       const { s, p, index, scale } = el.dataset;
@@ -429,13 +550,21 @@
       setPath(obj,p,value);
     });
 
-    const base = $("#api-base-url").value.trim();
-    const llm = settings.config.llm;
-    payload.config.llm.model_catalog_url = $("#api-catalog-url").value.trim();
-    payload.config.llm.providers = llm.providers.map((p,i) => ({
-      ...p, base_url: base === llm.providers[0]?.base_url ? p.base_url : base,
-      model: $('[data-provider="'+i+'"]').value.trim(),
-    }));
+    if (llm) {
+      const cfgLlm = payload.config.llm || (payload.config.llm = {});
+      cfgLlm.endpoints = llm.endpoints.map(e => ({
+        id: e.id,
+        base_url: (e.base_url || "").trim().replace(/\/+$/, ""),
+        api_key_env: e.api_key_env,
+      }));
+      cfgLlm.candidates = llm.candidates.map(c => ({
+        endpoint_id: c.endpoint_id,
+        model: c.model,
+        enabled: c.enabled !== false,
+        extra_body: c.extra_body || {},
+        timeout_seconds: c.timeout_seconds ?? null,
+      }));
+    }
     return payload;
   }
   // 不跨分类回写未修改的字段，避免覆盖其他窗口刚保存的配置。
@@ -514,18 +643,17 @@
         settings[section] = res.settings[section];
         if (section === "env") {
           $$("[data-s=env]").forEach(el => {
+            const info = settings.env[el.dataset.p];
             el.value = "";
-            el.placeholder = settings.env[el.dataset.p]?.configured ? "已配置，留空保持不变" : "未配置";
+            el.placeholder = info?.configured
+              ? `已配置（${info.hint || "已保存"}），留空保持不变`
+              : "未配置，输入 API Key";
           });
           baseline.env = {};
         } else baseline[section] = snapshot[section];
         completed++;
-        if (section === "env" || patch.llm) {
-          catalog = null;
-          $$(".model-menu").forEach(el => el.replaceChildren());
-          $("#catalog-status").textContent = "连接配置已更新，可以重新获取模型列表。";
-        }
       }
+      if (llm) llm.endpoints.forEach(e => { e.key = ""; });
       toast("设置已保存");
     } catch (err) {
       const error = $("#settings-error");
@@ -546,7 +674,6 @@
     else lock(true);
     try {
       settings = await api("settings");
-      catalog = null;
       render();
       if (force) toast("已重新载入设置");
     } catch (e) {
@@ -566,9 +693,41 @@
     if (!b || busy) return;
     if (b.id === "btn-settings-reload") return open(true);
     if (b.id === "btn-settings-save") return save();
-    if (b.id === "btn-settings-catalog") return loadCatalog();
     if (b.dataset.page) return show(b.dataset.page);
-    if (b.dataset.clear) {
+    if (b.hasAttribute("data-llm-test")) return testLlmEndpoint(b.dataset.llmTest);
+    if (b.hasAttribute("data-llm-add-endpoint")) {
+      syncLlmDom();
+      const usedIds = new Set(llm.endpoints.map(e => e.id));
+      let n = 1; while (usedIds.has("ep" + n)) n++;
+      const usedEnv = new Set([...llm.endpoints.map(e => e.api_key_env), ...Object.keys(settings.env || {})]);
+      let k = 1; while (usedEnv.has("NSBOT_LLM_KEY_" + k)) k++;
+      llm.endpoints.push({ id: "ep" + n, base_url: "", api_key_env: "NSBOT_LLM_KEY_" + k,
+        key: "", models: null, testedBase: "", status: "", error: "", loading: false });
+      renderModelsPanel();
+    } else if (b.hasAttribute("data-llm-remove-endpoint")) {
+      syncLlmDom();
+      const id = b.dataset.llmRemoveEndpoint;
+      const used = llm.candidates.filter(c => c.endpoint_id === id).length;
+      if (used && !confirm(`移除该服务会同时移除它的 ${used} 个候选模型，继续吗？`)) return;
+      llm.endpoints = llm.endpoints.filter(e => e.id !== id);
+      llm.candidates = llm.candidates.filter(c => c.endpoint_id !== id);
+      renderModelsPanel();
+    } else if (b.hasAttribute("data-llm-up") || b.hasAttribute("data-llm-down")) {
+      syncLlmDom();
+      const i = Number(b.dataset.llmUp ?? b.dataset.llmDown);
+      const j = b.hasAttribute("data-llm-up") ? i - 1 : i + 1;
+      if (j >= 0 && j < llm.candidates.length) {
+        [llm.candidates[i], llm.candidates[j]] = [llm.candidates[j], llm.candidates[i]];
+        renderLlmCandidates();
+      }
+    } else if (b.hasAttribute("data-llm-remove-candidate")) {
+      syncLlmDom();
+      const i = Number(b.dataset.llmRemoveCandidate);
+      if (i >= 0 && i < llm.candidates.length) {
+        llm.candidates.splice(i, 1);
+        renderLlmCandidates();
+      }
+    } else if (b.dataset.clear) {
       $$("input",b.closest(".boards")).forEach(input => input.checked = false);
       updateBoards();
     } else if (b.hasAttribute("data-remove")) {
@@ -589,9 +748,18 @@
   root.addEventListener("change", ev => {
     const el = ev.target;
     if (el.id === "quick-select") return showGroup(el.value);
-    if (el.hasAttribute("data-model-select") && el.value) {
-      $("input",el.closest(".setting-control")).value = el.value;
-      el.value = "";
+    if (el.matches("[data-llm-model]")) {
+      syncLlmDom();
+      const endpointId = el.dataset.llmEndpointId, model = el.value;
+      const idx = llm.candidates.findIndex(c => c.endpoint_id === endpointId && c.model === model);
+      if (el.checked && idx < 0) {
+        llm.candidates.push({ endpoint_id: endpointId, model, enabled: true, extra_body: {}, timeout_seconds: null });
+      } else if (!el.checked && idx >= 0) {
+        llm.candidates.splice(idx, 1);
+      }
+      renderLlmCandidates();
+      updateDirty();
+      return;
     }
     if (el.hasAttribute("data-fallback") && el.value) {
       const editor = el.closest(".tag-editor");
@@ -615,6 +783,14 @@
     const input = ev.target;
     if (input.id === "bulk-text") {
       $("#bulk-count").textContent = `共 ${splitWords(bulkTarget,input.value).length} 项`;
+      return;
+    }
+    if (input.matches("[data-llm-filter]")) {
+      const q = input.value.trim().toLowerCase();
+      const card = input.closest("[data-llm-endpoint]");
+      $$(".llm-model-option", card).forEach(el => {
+        el.hidden = !!q && !(el.dataset.model || "").toLowerCase().includes(q);
+      });
       return;
     }
     if (input.matches(".add-token input")) {

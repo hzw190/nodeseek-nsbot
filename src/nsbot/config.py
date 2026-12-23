@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -167,13 +167,113 @@ class LLMProviderCfg(BaseModel):
         return (base or None, key, model or None)
 
 
+_PUBLIC_SUFFIXES = {
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+    "co.uk", "org.uk", "ac.uk", "co.jp", "ne.jp",
+    "com.au", "com.hk", "com.tw", "com.sg",
+}
+_HOST_PREFIXES = {"www", "api", "v1", "chat", "openai", "llm", "ai", "gateway", "proxy"}
+
+
+def provider_label(base_url: str) -> str:
+    """从 Base URL 的域名中提取简短提供商标识（www.baidu.com → baidu）。"""
+    try:
+        host = (urlsplit(str(base_url or "").strip()).hostname or "").lower().strip(".")
+    except Exception:  # noqa: BLE001
+        host = ""
+    if not host:
+        return "新服务"
+    if re.fullmatch(r"[\d.]+", host) or ":" in host:
+        return host
+    parts = [p for p in host.split(".") if p]
+    if not parts:
+        return host
+    if len(parts) >= 2:
+        suffix = ".".join(parts[-2:])
+        rest = parts[:-2] if suffix in _PUBLIC_SUFFIXES else parts[:-1]
+    else:
+        rest = parts
+    while len(rest) > 1 and rest[0] in _HOST_PREFIXES:
+        rest = rest[1:]
+    return (rest[-1] if rest else parts[0]) or host
+
+
+class LLMEndpointCfg(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    base_url: str
+    api_key_env: str = ""
+
+    def resolved_key(self) -> str:
+        return (os.getenv(self.api_key_env) if self.api_key_env else "") or ""
+
+
+class LLMCandidateCfg(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    endpoint_id: str
+    model: str
+    enabled: bool = True
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float | None = None
+
+
 class LLMCfg(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     timeout_seconds: float = 60
     max_retries_per_provider: int = 1
-    model_catalog_url: str | None = "https://api.999555999.com/v1/models"
-    providers: list[LLMProviderCfg] = Field(default_factory=list)
+    endpoints: list[LLMEndpointCfg] = Field(default_factory=list)
+    candidates: list[LLMCandidateCfg] = Field(default_factory=list)
+    # 兼容旧版配置：加载时迁移为 endpoints + candidates，不参与序列化
+    model_catalog_url: str | None = Field(default=None, exclude=True)
+    providers: list[LLMProviderCfg] = Field(default_factory=list, exclude=True)
+
+
+def migrate_legacy_llm(llm: LLMCfg) -> None:
+    """把旧版 llm.providers（每个模型一条）迁移为端点 + 有序候选模型列表。"""
+    if llm.endpoints or llm.candidates or not llm.providers:
+        return
+    endpoints: list[LLMEndpointCfg] = []
+    candidates: list[LLMCandidateCfg] = []
+    by_key: dict[tuple[str, str], str] = {}
+    used_ids: set[str] = set()
+    used_envs: set[str] = set()
+    for p in llm.providers:
+        base = (p.base_url or (os.getenv(p.base_url_env) if p.base_url_env else None) or "").strip().rstrip("/")
+        model = (p.model or (os.getenv(p.model_env) if p.model_env else None) or "").strip()
+        if not base or not model:
+            continue
+        env = (p.api_key_env or "").strip()
+        if not env:
+            n = len(used_envs) + 1
+            while f"NSBOT_LLM_KEY_{n}" in used_envs:
+                n += 1
+            env = f"NSBOT_LLM_KEY_{n}"
+        used_envs.add(env)
+        ident = (base, env)
+        if ident not in by_key:
+            n = len(endpoints) + 1
+            eid = f"ep{n}"
+            while eid in used_ids:
+                n += 1
+                eid = f"ep{n}"
+            used_ids.add(eid)
+            endpoints.append(LLMEndpointCfg(id=eid, base_url=base, api_key_env=env))
+            by_key[ident] = eid
+        candidates.append(
+            LLMCandidateCfg(
+                endpoint_id=by_key[ident],
+                model=model,
+                enabled=p.enabled,
+                extra_body=dict(p.extra_body or {}),
+                timeout_seconds=p.timeout_seconds,
+            )
+        )
+    llm.endpoints = endpoints
+    llm.candidates = candidates
+    llm.providers = []
 
 
 class UICfg(BaseModel):
@@ -220,6 +320,11 @@ class AppConfig(BaseModel):
     paths: PathsCfg = Field(default_factory=PathsCfg)
 
     root: Path = Field(default=ROOT, exclude=True)
+
+    @model_validator(mode="after")
+    def _migrate_llm(self) -> "AppConfig":
+        migrate_legacy_llm(self.llm)
+        return self
 
     def abs_path(self, p: str | Path) -> Path:
         p = Path(p)

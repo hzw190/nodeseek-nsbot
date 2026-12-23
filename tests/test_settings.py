@@ -98,21 +98,133 @@ def test_settings_checkin_config(iso):
     assert cfg.checkin.time == "08:30"
 
 
-def test_settings_llm_providers_are_direct_api_not_magpie(iso):
+def test_settings_llm_endpoints_and_candidates(iso, monkeypatch):
+    cfg, factory, tmp = iso
+    client = login_console(TestClient(create_app(cfg, factory)))
+    settings = client.get("/api/settings").json()
+    llm = settings["config"]["llm"]
+    assert [e["base_url"] for e in llm["endpoints"]] == [
+        "https://api.999555999.com/v1",
+        "https://api.999555999.com/v1",
+    ]
+    assert [c["model"] for c in llm["candidates"]] == [
+        "deepseek-v4.1-flash",
+        "deepseek-v4-pro",
+        "gpt-5.6-sol",
+    ]
+    assert "providers" not in llm and "model_catalog_url" not in llm
+
+    endpoints = [
+        {"id": "ep1", "base_url": "https://api.example.com/v1/", "api_key_env": "NSBOT_LLM_KEY_1"},
+        {"id": "ep2", "base_url": "https://api.other.com/v1", "api_key_env": "NSBOT_LLM_KEY_2"},
+    ]
+    candidates = [
+        {"endpoint_id": "ep2", "model": "model-b"},
+        {"endpoint_id": "ep1", "model": "model-a"},
+    ]
+    r = client.post(
+        "/api/settings/config",
+        json={"llm": {"endpoints": endpoints, "candidates": candidates, "timeout_seconds": 45}},
+    )
+    assert r.status_code == 200, r.text
+    assert cfg.llm.timeout_seconds == 45
+    assert [e.base_url for e in cfg.llm.endpoints] == ["https://api.example.com/v1", "https://api.other.com/v1"]
+    assert [(c.endpoint_id, c.model) for c in cfg.llm.candidates] == [
+        ("ep2", "model-b"),
+        ("ep1", "model-a"),
+    ]
+    text = (tmp / "config" / "default.yaml").read_text(encoding="utf-8")
+    assert "NSBOT_LLM_KEY_1" in text and "model-b" in text
+    assert "model_catalog_url" not in text and "providers:" not in text
+
+    # 非法配置被拒绝，原配置保持不变
+    assert client.post(
+        "/api/settings/config",
+        json={"llm": {"candidates": [{"endpoint_id": "missing", "model": "x"}]}},
+    ).status_code == 400
+    assert client.post("/api/settings/config", json={"llm": {"candidates": []}}).status_code == 400
+    assert client.post(
+        "/api/settings/config",
+        json={"llm": {"candidates": [
+            {"endpoint_id": "ep1", "model": "model-a"},
+            {"endpoint_id": "ep1", "model": "model-a"},
+        ]}},
+    ).status_code == 400
+    assert client.post(
+        "/api/settings/config",
+        json={"llm": {"endpoints": [{"id": "ep1", "base_url": "not-a-url", "api_key_env": "NSBOT_LLM_KEY_1"}]}},
+    ).status_code == 400
+    assert [(c.endpoint_id, c.model) for c in cfg.llm.candidates] == [
+        ("ep2", "model-b"),
+        ("ep1", "model-a"),
+    ]
+
+    # 新服务的 API Key 写入 .env，并返回掩码状态
+    try:
+        r = client.post("/api/settings/env", json={"NSBOT_LLM_KEY_1": "sk-llm-test-12345678"})
+        assert r.status_code == 200, r.text
+        assert "sk-llm-test-12345678" not in r.text
+        env = r.json()["settings"]["env"]["NSBOT_LLM_KEY_1"]
+        assert env["configured"] is True and env["hint"] == "…5678"
+        assert "NSBOT_LLM_KEY_1=sk-llm-test-12345678" in (tmp / ".env").read_text(encoding="utf-8")
+        assert os.environ.get("NSBOT_LLM_KEY_1") == "sk-llm-test-12345678"
+    finally:
+        os.environ.pop("NSBOT_LLM_KEY_1", None)
+
+
+def test_fetch_llm_models_endpoint(iso, monkeypatch):
     cfg, factory, _tmp = iso
     client = login_console(TestClient(create_app(cfg, factory)))
-    names = [p.name for p in cfg.llm.providers]
-    assert names == ["deepseek-flash", "deepseek-pro", "gpt-fallback"]
-    assert all("magpie" not in (p.base_url or "").lower() for p in cfg.llm.providers)
-    assert [p.model for p in cfg.llm.providers] == ["deepseek-v4.1-flash", "deepseek-v4-pro", "gpt-5.6-sol"]
-    assert [p.api_key_env for p in cfg.llm.providers] == ["API_AUTH_TOKEN", "API_AUTH_TOKEN", "API_BEARER_TOKEN"]
+    calls = []
 
-    providers = [p.model_dump() for p in cfg.llm.providers]
-    providers[2]["model"] = "gpt-6-sol"
-    r = client.post("/api/settings/config", json={"llm": {"providers": providers, "timeout_seconds": 45}})
+    class Resp:
+        def __init__(self, status, data):
+            self.status_code = status
+            self._data = data
+            self.text = ""
+
+        def json(self):
+            return self._data
+
+    def fake_get(url, headers=None, timeout=None):
+        calls.append((url, headers.get("Authorization", "")))
+        if url == "https://api.example.com/models":
+            return Resp(404, {})
+        if url == "https://www.baidu.com/v1/models" and headers.get("Authorization") == "Bearer key-new":
+            return Resp(200, {"data": [{"id": "deepseek-v4.1-flash"}, {"id": "deepseek-v4-pro"}]})
+        if url == "https://api.example.com/v1/models" and headers.get("Authorization") == "Bearer key-saved":
+            return Resp(200, {"models": [{"id": "m-saved"}]})
+        return Resp(401, {"error": "bad key"})
+
+    monkeypatch.setattr("nsbot.server.settings_store.httpx.get", fake_get)
+    r = client.post(
+        "/api/settings/llm/models",
+        json={"base_url": "https://www.baidu.com/v1", "api_key": "key-new"},
+    )
     assert r.status_code == 200, r.text
-    assert cfg.llm.providers[2].model == "gpt-6-sol"
-    assert cfg.llm.timeout_seconds == 45
+    data = r.json()
+    assert data["ok"] is True and data["label"] == "baidu"
+    assert data["models"] == ["deepseek-v4.1-flash", "deepseek-v4-pro"]
+    assert "key-new" not in r.text
+
+    monkeypatch.setenv("API_AUTH_TOKEN", "key-saved")
+    r = client.post(
+        "/api/settings/llm/models",
+        json={"base_url": "https://api.example.com", "api_key_env": "API_AUTH_TOKEN"},
+    )
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert r.json()["models"] == ["m-saved"]
+    assert calls[1][0] == "https://api.example.com/models" and calls[2][0] == "https://api.example.com/v1/models"
+
+    r = client.post(
+        "/api/settings/llm/models",
+        json={"base_url": "https://www.baidu.com/v1", "api_key": "wrong-key"},
+    )
+    assert r.status_code == 200
+    assert r.json()["ok"] is False and "认证失败" in r.json()["error"]
+
+    r = client.post("/api/settings/llm/models", json={"base_url": "not-a-url"})
+    assert r.status_code == 200 and r.json()["ok"] is False and "格式" in r.json()["error"]
 
 
 def test_settings_interests_persona_quick_replies(iso):
@@ -186,7 +298,7 @@ def test_settings_interests_persona_quick_replies(iso):
     assert client.post("/api/settings/quick_replies", json={"sticker_probability": 2}).status_code == 400
 
 
-def test_settings_env_update_masked_and_catalog(iso, monkeypatch):
+def test_settings_env_update_masked(iso):
     cfg, factory, tmp = iso
     client = login_console(TestClient(create_app(cfg, factory)))
     old = os.environ.get("API_AUTH_TOKEN")
@@ -199,36 +311,6 @@ def test_settings_env_update_masked_and_catalog(iso, monkeypatch):
         assert "API_AUTH_TOKEN=sk-test-secret-987654" in (tmp / ".env").read_text(encoding="utf-8")
         assert os.environ.get("API_AUTH_TOKEN") == "sk-test-secret-987654"
     finally:
-        if old is None:
-            os.environ.pop("API_AUTH_TOKEN", None)
-        else:
-            os.environ["API_AUTH_TOKEN"] = old
-
-    import nsbot.server.settings_store as ss
-
-    old_b = os.environ.get("API_BEARER_TOKEN")
-    os.environ["API_AUTH_TOKEN"] = "key-one"
-    os.environ["API_BEARER_TOKEN"] = "key-two"
-    try:
-        def fake_get(url, headers=None, timeout=None):
-            class R:
-                status_code = 200
-                def __init__(self, ids): self._ids = ids
-                def json(self): return {"data": [{"id": i} for i in self._ids]}
-
-            return R(["deepseek-v4.1-flash", "deepseek-v4-pro"] if headers["Authorization"].endswith("key-one") else ["gpt-5.6-sol"])
-
-        monkeypatch.setattr(ss.httpx, "get", fake_get)
-        res = ss.fetch_model_catalog(cfg)
-        groups = {g["env"]: g for g in res["groups"]}
-        assert groups["API_AUTH_TOKEN"]["ok"] and groups["API_AUTH_TOKEN"]["models"] == ["deepseek-v4.1-flash", "deepseek-v4-pro"]
-        assert groups["API_BEARER_TOKEN"]["ok"] and groups["API_BEARER_TOKEN"]["models"] == ["gpt-5.6-sol"]
-        assert "key-one" not in str(res) and "key-two" not in str(res)
-    finally:
-        if old_b is None:
-            os.environ.pop("API_BEARER_TOKEN", None)
-        else:
-            os.environ["API_BEARER_TOKEN"] = old_b
         if old is None:
             os.environ.pop("API_AUTH_TOKEN", None)
         else:
@@ -314,5 +396,115 @@ def test_settings_page_ui_renders_and_saves(iso):
         expect(page.locator("#toast")).to_contain_text("已重新载入")
         page.locator('[data-page="keywords"]').click()
         expect(box.locator(".token")).to_have_count(2)
+        assert not errors, errors[:3]
+        browser.close()
+
+
+def test_settings_models_page_ui(iso, monkeypatch):
+    cfg, factory, tmp = iso
+
+    class Resp:
+        def __init__(self, status, data):
+            self.status_code = status
+            self._data = data
+            self.text = ""
+
+        def json(self):
+            return self._data
+
+    def fake_get(url, headers=None, timeout=None):
+        auth = (headers or {}).get("Authorization", "")
+        if url == "https://api.999555999.com/v1/models" and auth == "Bearer sk-ui-key":
+            return Resp(200, {"data": [{"id": m} for m in [
+                "deepseek-v4.1-flash", "deepseek-v4-pro", "gpt-5.6-sol", "deepseek-v4.2",
+            ]]})
+        if url == "https://www.baidu.com/v1/models" and auth == "Bearer key-baidu":
+            return Resp(200, {"data": [{"id": "ernie-4.5"}]})
+        return Resp(401, {"error": "bad key"})
+
+    monkeypatch.setattr("nsbot.server.settings_store.httpx.get", fake_get)
+
+    with sync_playwright() as playwright, TestClient(create_app(cfg, factory)) as client:
+        login_console(client)
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 1000})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        from urllib.parse import urlsplit
+
+        def route_console(route):
+            req = route.request
+            url = urlsplit(req.url)
+            if url.hostname != "console.test":
+                route.abort()
+                return
+            res = client.request(
+                req.method, url.path + "?" + url.query, content=req.post_data_buffer,
+                headers={"content-type": req.headers.get("content-type", "")},
+            )
+            route.fulfill(status=res.status_code, content_type=res.headers["content-type"], body=res.content)
+
+        page.route("**/*", route_console)
+        page.goto("http://console.test/")
+        page.locator('[data-tab="settings"]').click()
+        page.locator('[data-page="models"]').click()
+        panel = page.locator("#settings-models")
+        expect(panel).to_contain_text("模型服务")
+        expect(panel).to_contain_text("候选模型")
+        expect(panel.locator("[data-llm-endpoint]")).to_have_count(2)
+        expect(panel.locator(".llm-candidate")).to_have_count(3)
+        expect(panel.locator(".llm-candidate .llm-badge").first).to_have_text("999555999")
+
+        first = panel.locator("[data-llm-endpoint]").first
+        first.locator("[data-llm-key]").fill("sk-ui-key")
+        first.locator("[data-llm-test]").click()
+        expect(first.locator(".llm-test-status.ok")).to_contain_text("连接成功")
+        expect(first.locator(".llm-model-option")).to_have_count(4)
+
+        first.locator('.llm-model-option input[value="deepseek-v4.2"]').check()
+        expect(panel.locator(".llm-candidate")).to_have_count(4)
+        expect(panel.locator(".llm-candidate").last).to_contain_text("deepseek-v4.2")
+
+        # 上移新模型，再移除最后一个（gpt-5.6-sol）
+        panel.locator('[data-llm-up="3"]').click()
+        expect(panel.locator(".llm-candidate").nth(2)).to_contain_text("deepseek-v4.2")
+        expect(panel.locator(".llm-candidate").nth(3)).to_contain_text("gpt-5.6-sol")
+        panel.locator('[data-llm-remove-candidate="3"]').click()
+        expect(panel.locator(".llm-candidate")).to_have_count(3)
+
+        # 添加第二个服务商并选择其模型
+        panel.locator("[data-llm-add-endpoint]").click()
+        expect(panel.locator("[data-llm-endpoint]")).to_have_count(3)
+        third = panel.locator("[data-llm-endpoint]").nth(2)
+        third.locator("[data-llm-base]").fill("https://www.baidu.com/v1")
+        third.locator("[data-llm-key]").fill("key-baidu")
+        third.locator("[data-llm-test]").click()
+        expect(third.locator(".llm-test-status.ok")).to_contain_text("连接成功")
+        expect(third.locator(".llm-badge").first).to_have_text("baidu")
+        third.locator('.llm-model-option input[value="ernie-4.5"]').check()
+        expect(panel.locator(".llm-candidate")).to_have_count(4)
+        expect(panel.locator(".llm-candidate").last).to_contain_text("baidu")
+        expect(panel.locator(".llm-candidate").last).to_contain_text("ernie-4.5")
+
+        page.locator("#btn-settings-save").click()
+        expect(page.locator("#toast")).to_contain_text("设置已保存")
+        expect(page.locator("#save-state")).to_have_text("")
+
+        state = client.get("/api/settings").json()
+        llm = state["config"]["llm"]
+        assert [e["base_url"] for e in llm["endpoints"]] == [
+            "https://api.999555999.com/v1",
+            "https://api.999555999.com/v1",
+            "https://www.baidu.com/v1",
+        ]
+        assert llm["endpoints"][2]["api_key_env"] == "NSBOT_LLM_KEY_1"
+        assert [c["model"] for c in llm["candidates"]] == [
+            "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4.2", "ernie-4.5",
+        ]
+        env_text = (tmp / ".env").read_text(encoding="utf-8")
+        assert "API_AUTH_TOKEN=sk-ui-key" in env_text
+        assert "NSBOT_LLM_KEY_1=key-baidu" in env_text
+        assert state["env"]["NSBOT_LLM_KEY_1"]["configured"] is True
+        assert "sk-ui-key" not in str(state)
         assert not errors, errors[:3]
         browser.close()

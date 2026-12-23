@@ -20,9 +20,10 @@ def test_protected_routes_and_login_page(db, cfg):
     for path in ["/static/login.js", "/static/login.css", "/static/logo.svg"]:
         assert client.get(path).status_code == 200
     for path in ["/static/console.js", "/api/queue", "/api/stats", "/api/settings",
-                 "/api/settings/catalog", "/api/published", "/api/feedback"]:
+                 "/api/published", "/api/feedback"]:
         assert client.get(path).status_code == 401
-    for path in ["/api/pause", "/api/reset-circuit", "/api/drafts/1/approve", "/api/settings/env"]:
+    for path in ["/api/pause", "/api/reset-circuit", "/api/drafts/1/approve", "/api/settings/env",
+                 "/api/settings/llm/models"]:
         assert client.post(path, json={}).status_code == 401
     assert not cfg.stop_file.exists()
     assert client.post("/api/login", json={"password": "wrong"}).status_code == 401

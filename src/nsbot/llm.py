@@ -1,9 +1,7 @@
-"""LLM 客户端：OpenAI 兼容协议（/v1/chat/completions）+ provider 失败自动降级。
+"""LLM 客户端：OpenAI 兼容协议（/v1/chat/completions）+ 候选模型失败自动降级。
 
-Provider 链（config/default.yaml，直接 API 接入，不经过任何本地中转）：
-1. deepseek-flash   https://api.999555999.com/v1  deepseek-v4.1-flash（API_AUTH_TOKEN）
-2. deepseek-pro     https://api.999555999.com/v1  deepseek-v4-pro（API_AUTH_TOKEN）
-3. gpt-fallback     https://api.999555999.com/v1  gpt-5.6-sol（API_BEARER_TOKEN）
+候选模型按 config/default.yaml 中 llm.candidates 的顺序依次尝试；
+每个候选模型通过 llm.endpoints 引用一个 Base URL 与 API Key（密钥在 .env）。
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from .config import AppConfig, LLMProviderCfg
+from .config import AppConfig, LLMProviderCfg, provider_label
 
 
 class LLMError(RuntimeError):
@@ -94,16 +92,32 @@ class LLMClient:
         self.close()
 
     def active_providers(self) -> list[tuple[LLMProviderCfg, str, str, str]]:
+        """按候选模型列表顺序返回可用 provider（连接 + 模型 + 密钥）。"""
+        endpoints = {e.id: e for e in self.cfg.llm.endpoints}
         out: list[tuple[LLMProviderCfg, str, str, str]] = []
-        for p in self.cfg.llm.providers:
-            if not p.enabled:
+        for c in self.cfg.llm.candidates:
+            if not c.enabled:
                 continue
-            if self.provider_names and p.name not in self.provider_names:
+            endpoint = endpoints.get(c.endpoint_id)
+            if endpoint is None:
                 continue
-            base, key, model = p.resolved()
+            base = (endpoint.base_url or "").strip().rstrip("/")
+            model = (c.model or "").strip()
             if not base or not model:
                 continue
-            out.append((p, base.rstrip("/"), key or "", model))
+            name = f"{provider_label(base)}:{model}"
+            if self.provider_names and name not in self.provider_names:
+                continue
+            provider = LLMProviderCfg(
+                name=name,
+                base_url=base,
+                api_key_env=endpoint.api_key_env,
+                model=model,
+                enabled=True,
+                extra_body=dict(c.extra_body or {}),
+                timeout_seconds=c.timeout_seconds,
+            )
+            out.append((provider, base, endpoint.resolved_key(), model))
         return out
 
     def _headers(self, key: str) -> dict[str, str]:

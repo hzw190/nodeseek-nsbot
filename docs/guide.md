@@ -76,27 +76,30 @@ uv run nsbot check-login
 
 ## 模型接入
 
-控制台的「设置 → API 与模型」里有两个容易混淆的地址。假设服务商给出的对话接口是 `https://api.example.com/v1/chat/completions`，则 **API 基础地址**填 `https://api.example.com/v1`，**模型目录地址**填 `https://api.example.com/v1/models`。程序会在基础地址后追加 `/chat/completions`。
+控制台的「设置 → API 与模型」支持配置多个模型服务：
 
-先确认两个地址都属于你信任的服务，再填写密钥并保存。「获取可用模型」使用已经保存的地址和密钥，也可以手动输入模型名。生成时，帖子内容、选取的评论、风格样本和反馈可能发送给所配置的模型服务。
+1. 在「模型服务」点击「添加服务商」，填写 **Base URL**（例如 `https://api.example.com/v1`）和对应的 **API Key**。可以添加多个服务，每个服务使用自己的 Key；密钥只保存在本机 `.env`，留空保持原值。
+2. 点击「测试并获取模型」，程序会请求 `{Base URL}/models` 获取可用模型列表。勾选需要使用的模型加入下方「候选模型」列表，可以只选一个，也可以选多个。
+3. 在「候选模型」中调整顺序：生成回复时按从上到下的顺序依次尝试，失败时自动切换到下一个。模型前显示从域名识别的提供商标签（如 `www.baidu.com` 显示 `baidu`），用于区分重名模型。
 
-若只想使用一个模型，可将 [config/default.yaml](../config/default.yaml) 中原有的 `llm` 段替换成下面的示例，再把占位地址和模型名换成自己的。密钥单独放在项目根目录 `.env` 的 `API_AUTH_TOKEN` 中。
+接口需兼容 OpenAI Chat Completions（`/chat/completions`）与模型目录（`/models`），并支持 JSON 输出。生成时，帖子内容、选取的评论、风格样本和反馈可能发送给所配置的模型服务。
+
+也可以直接编辑 [config/default.yaml](../config/default.yaml)：
 
 ```yaml
 llm:
-  model_catalog_url: https://api.example.com/v1/models
   timeout_seconds: 60
   max_retries_per_provider: 1
-  providers:
-    - name: primary
-      type: openai
+  endpoints:
+    - id: ep1
       base_url: https://api.example.com/v1
       api_key_env: API_AUTH_TOKEN
+  candidates:
+    - endpoint_id: ep1
       model: your-model-name
-      enabled: true
 ```
 
-多个服务按 `providers` 的顺序尝试。默认配置中前两个模型使用 `API_AUTH_TOKEN`，第三个使用 `API_BEARER_TOKEN`。手动修改配置文件后重启服务。通过设置页保存的常用选项会同步到当前进程。
+密钥放在项目根目录 `.env` 中与 `api_key_env` 同名的变量里，例如 `API_AUTH_TOKEN=...`。`candidates` 的顺序就是调用顺序。手动修改配置文件后重启服务；通过设置页保存的常用选项会同步到当前进程。旧版 `llm.providers` 配置会在加载时自动迁移。
 
 ## 风格与反馈
 
@@ -131,7 +134,7 @@ uv run nsbot feedback digest
 | `run` | 同时启动监测、生成、发布调度和控制台 |
 | `run --no-browser` | 启动全部服务，不自动打开浏览器 |
 | `run --no-ui` | 只运行后台任务，不提供网页控制台 |
-| `doctor` | 检查数据库、浏览器、模型目录、登录态和语料 |
+| `doctor` | 检查数据库、浏览器、模型服务、登录态和语料 |
 | `init-db` | 单独初始化数据库，平时启动服务时会自动完成 |
 | `import-cookies` / `check-login` | 用 Cookie-Editor 导入论坛 Cookie，或检查当前会话 |
 | `checkin` / `checkin --status` | 立即执行一次每日签到（默认随机鸡腿；`--fixed` 为固定 5 鸡腿），或只查看今日签到状态 |
@@ -189,7 +192,7 @@ uv run nsbot feedback digest
 
 **模型列表正常，为什么生成还是失败？**
 
-模型目录和对话接口是两个请求。检查该密钥能否调用选中的模型、基础地址是否重复包含 `/chat/completions`，以及模型能否按要求返回 JSON。运行 `uv run nsbot doctor` 可检查当前配置和连接情况。
+先在「设置 → API 与模型」里用「测试并获取模型」确认该服务和密钥可用，再检查基础地址是否重复包含 `/chat/completions`，以及模型能否按要求返回 JSON。运行 `uv run nsbot doctor` 可检查当前配置和连接情况。
 
 **改了口令还是能用旧口令登录？**
 

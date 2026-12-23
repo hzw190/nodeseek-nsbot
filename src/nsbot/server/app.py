@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..config import AppConfig
+from ..config import AppConfig, provider_label
 from ..learning.feedback import REJECT_REASON_TAGS, recent_feedback, record_feedback
 from ..pipeline.emoji import split_reply
 from ..pipeline.publish import queue_summary
@@ -43,7 +43,7 @@ from ..timeutil import local_date_str, utcnow_naive as _now
 from .auth import install_console_auth
 from .settings_store import (
     build_settings_payload,
-    fetch_model_catalog,
+    fetch_llm_models,
     update_config_section,
     update_env_section,
     update_interests_section,
@@ -514,7 +514,9 @@ def create_app(cfg: AppConfig, session_factory: sessionmaker[Session]) -> FastAP
                     "stale_after_minutes": cfg.monitor.stale_after_minutes,
                     "kaomoji_probability": cfg.generation.kaomoji_probability,
                     "llm_providers": [
-                        p.name for p in cfg.llm.providers if p.enabled
+                        f"{provider_label(e.base_url)}:{c.model}"
+                        for c in cfg.llm.candidates if c.enabled
+                        for e in cfg.llm.endpoints if e.id == c.endpoint_id
                     ],
                 },
                 "server_time": _iso_z(utcnow_naive()),
@@ -526,9 +528,13 @@ def create_app(cfg: AppConfig, session_factory: sessionmaker[Session]) -> FastAP
     def api_get_settings():
         return build_settings_payload(cfg)
 
-    @app.get("/api/settings/catalog")
-    def api_settings_catalog():
-        return fetch_model_catalog(cfg)
+    @app.post("/api/settings/llm/models")
+    def api_settings_llm_models(payload: dict[str, Any]):
+        return fetch_llm_models(
+            str(payload.get("base_url") or ""),
+            str(payload.get("api_key") or ""),
+            str(payload.get("api_key_env") or ""),
+        )
 
     updates = {
         "config": lambda payload: update_config_section(cfg, payload),

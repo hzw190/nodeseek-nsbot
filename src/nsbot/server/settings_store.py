@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -14,6 +15,7 @@ from ..config import (
     AppConfig,
     load_interests,
     load_persona,
+    provider_label,
     save_yaml_config,
 )
 from ..pipeline.quick_replies import load_quick_config
@@ -34,6 +36,8 @@ BOARDS: list[dict[str, str]] = [
     {"key": "sandbox", "name": "沙盒"},
 ]
 ENV_TOKEN_KEYS = ["API_AUTH_TOKEN", "API_BEARER_TOKEN", "ANTHROPIC_AUTH_TOKEN"]
+LLM_KEY_ENV_RE = re.compile(r"^NSBOT_LLM_KEY_\d+$")
+ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 QUICK_PUNCT_RE = re.compile(r"[，,。.；;！!？?、…~～:：()（）\[\]【】「」『』\"'“”‘’]")
 STICKER_CODE_RE = re.compile(r"^:[a-z]{1,8}\d{1,5}:$")
 
@@ -151,18 +155,65 @@ def validate_config(new_cfg: AppConfig) -> None:
     _num(gen.dedupe_jaccard_threshold, "去重 Jaccard 阈值", lo=0, hi=1)
     _num(gen.dedupe_edit_ratio_threshold, "去重相似度阈值", lo=0, hi=1)
 
-    if not new_cfg.llm.providers:
-        raise ValueError("至少需要一个 LLM provider")
-    if not (1 <= new_cfg.llm.timeout_seconds <= 600):
+    llm = new_cfg.llm
+    if not (1 <= llm.timeout_seconds <= 600):
         raise ValueError("LLM 超时需在 1–600 秒之间")
-    for p in new_cfg.llm.providers:
-        if not p.name.strip():
-            raise ValueError("provider 名称不能为空")
-        base, _key, model = p.resolved()
-        if not base:
-            raise ValueError(f"provider {p.name} 缺少 base_url")
-        if not model:
-            raise ValueError(f"provider {p.name} 缺少 model")
+    if not (0 <= llm.max_retries_per_provider <= 10):
+        raise ValueError("单个模型失败重试次数需在 0–10 之间")
+    if not llm.endpoints:
+        raise ValueError("至少添加一个模型服务（Base URL）")
+    if not llm.candidates:
+        raise ValueError("至少选择一个候选模型")
+    endpoint_ids: set[str] = set()
+    for e in llm.endpoints:
+        if not e.id:
+            raise ValueError("服务 ID 不能为空")
+        if e.id in endpoint_ids:
+            raise ValueError(f"服务 ID 重复：{e.id}")
+        endpoint_ids.add(e.id)
+        try:
+            parsed = urlsplit(e.base_url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise ValueError
+        except Exception:  # noqa: BLE001
+            raise ValueError(f"服务 Base URL 格式不正确：{e.base_url or '(空)'}") from None
+        if not ENV_NAME_RE.fullmatch(e.api_key_env or ""):
+            raise ValueError(f"API Key 环境变量名不合法：{e.api_key_env or '(空)'}")
+    seen_models: set[tuple[str, str]] = set()
+    for c in llm.candidates:
+        if c.endpoint_id not in endpoint_ids:
+            raise ValueError("候选模型引用了不存在的服务")
+        if not c.model:
+            raise ValueError("候选模型名称不能为空")
+        if (c.endpoint_id, c.model) in seen_models:
+            raise ValueError(f"候选模型重复：{c.model}")
+        seen_models.add((c.endpoint_id, c.model))
+
+
+def _normalize_llm_config(new_cfg: AppConfig) -> None:
+    """补齐新服务的 ID / 密钥变量名，并规范 Base URL 与模型名。"""
+    llm = new_cfg.llm
+    used_ids = {e.id for e in llm.endpoints if e.id}
+    used_envs = {e.api_key_env for e in llm.endpoints if e.api_key_env} | set(ENV_TOKEN_KEYS)
+    for idx, e in enumerate(llm.endpoints):
+        e.id = (e.id or "").strip()
+        if not e.id:
+            n = idx + 1
+            while f"ep{n}" in used_ids:
+                n += 1
+            e.id = f"ep{n}"
+            used_ids.add(e.id)
+        e.base_url = (e.base_url or "").strip().rstrip("/")
+        e.api_key_env = (e.api_key_env or "").strip()
+        if not e.api_key_env:
+            n = 1
+            while f"NSBOT_LLM_KEY_{n}" in used_envs:
+                n += 1
+            e.api_key_env = f"NSBOT_LLM_KEY_{n}"
+            used_envs.add(e.api_key_env)
+    for c in llm.candidates:
+        c.endpoint_id = (c.endpoint_id or "").strip()
+        c.model = (c.model or "").strip()
 
 
 def apply_config_inplace(target: AppConfig, source: AppConfig) -> None:
@@ -180,6 +231,7 @@ def update_config_section(target_cfg: AppConfig, patch: dict[str, Any]) -> AppCo
         new_cfg = AppConfig.model_validate(raw)
     except Exception as e:  # noqa: BLE001
         raise ValueError(f"配置校验失败: {e}") from e
+    _normalize_llm_config(new_cfg)
     validate_config(new_cfg)
     save_yaml_config("default.yaml", new_cfg.model_dump(exclude={"root"}))
     apply_config_inplace(target_cfg, new_cfg)
@@ -274,9 +326,13 @@ def update_quick_section(patch: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
-def env_status() -> dict[str, Any]:
+def env_status(extra_keys: list[str] | None = None) -> dict[str, Any]:
+    keys: list[str] = list(ENV_TOKEN_KEYS)
+    for key in extra_keys or []:
+        if key and key not in keys:
+            keys.append(key)
     out: dict[str, Any] = {}
-    for key in ENV_TOKEN_KEYS:
+    for key in keys:
         val = os.getenv(key) or ""
         out[key] = {
             "configured": bool(val),
@@ -287,9 +343,13 @@ def env_status() -> dict[str, Any]:
 
 def update_env_section(cfg: AppConfig, patch: dict[str, Any]) -> dict[str, Any]:
     """更新 .env 中的 API Key（留空表示保持不变）；不会打印或返回明文。"""
+    allowed = set(ENV_TOKEN_KEYS) | {e.api_key_env for e in cfg.llm.endpoints if e.api_key_env}
     updates: dict[str, str] = {}
-    for key in ENV_TOKEN_KEYS:
-        val = (patch or {}).get(key)
+    for key, val in (patch or {}).items():
+        if not isinstance(key, str):
+            continue
+        if key not in allowed and not LLM_KEY_ENV_RE.fullmatch(key):
+            continue
         if val is not None and str(val).strip():
             if "\n" in str(val).strip() or "\r" in str(val).strip():
                 raise ValueError("API Key 不能包含换行")
@@ -309,44 +369,90 @@ def update_env_section(cfg: AppConfig, patch: dict[str, Any]) -> dict[str, Any]:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         for key, value in updates.items():
             os.environ[key] = value
-    return env_status()
+    return env_status([e.api_key_env for e in cfg.llm.endpoints])
 
 
-def fetch_model_catalog(cfg: AppConfig) -> dict[str, Any]:
-    url = cfg.llm.model_catalog_url or "https://api.999555999.com/v1/models"
-    seen: set[tuple[str, str]] = set()
-    out: list[dict[str, Any]] = []
-    for p in cfg.llm.providers:
-        if not p.enabled:
+def _extract_model_ids(data: Any) -> list[str]:
+    items: Any = []
+    if isinstance(data, dict):
+        items = data.get("data") or data.get("models") or []
+    elif isinstance(data, list):
+        items = data
+    out: list[str] = []
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        mid: Any = None
+        if isinstance(item, dict):
+            mid = item.get("id") or item.get("model") or item.get("name")
+        elif isinstance(item, str):
+            mid = item
+        if mid:
+            text = str(mid).strip()
+            if text and text not in out:
+                out.append(text)
+    return out
+
+
+def fetch_llm_models(base_url: str, api_key: str = "", api_key_env: str = "") -> dict[str, Any]:
+    """用 Base URL + API Key 请求 /models，返回可用模型列表（供设置页测试）。"""
+    raw = (base_url or "").strip().rstrip("/")
+    label = provider_label(raw)
+    if not raw:
+        return {"ok": False, "base_url": "", "label": label, "url": "", "models": [], "error": "请填写 Base URL"}
+    try:
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError
+    except Exception:  # noqa: BLE001
+        return {
+            "ok": False, "base_url": raw, "label": label, "url": "", "models": [],
+            "error": "Base URL 格式不正确（需以 http:// 或 https:// 开头）",
+        }
+    key = (api_key or "").strip() or (os.getenv(api_key_env) if api_key_env else "") or ""
+    if raw.endswith("/models"):
+        urls = [raw]
+    else:
+        urls = [raw + "/models"]
+        if not raw.endswith("/v1"):
+            urls.append(raw + "/v1/models")
+    headers = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    last_error = ""
+    for idx, url in enumerate(urls):
+        try:
+            r = httpx.get(url, headers=headers, timeout=15)
+        except Exception as e:  # noqa: BLE001
+            last_error = f"{type(e).__name__}: {str(e)[:160]}"
             continue
-        _base, key, _model = p.resolved()
-        env_name = p.api_key_env or p.name
-        ident = (env_name, url)
-        if ident in seen:
+        if r.status_code == 404 and idx < len(urls) - 1:
+            last_error = "HTTP 404"
             continue
-        seen.add(ident)
-        entry: dict[str, Any] = {"env": env_name, "ok": False, "models": [], "error": ""}
-        if not key or key == "not-needed":
-            entry["error"] = "未配置 API Key"
-            out.append(entry)
+        if r.status_code != 200:
+            if r.status_code in (401, 403):
+                last_error = f"认证失败 HTTP {r.status_code}，请检查 API Key"
+                break
+            if r.status_code == 404:
+                last_error = "未找到模型目录接口（HTTP 404）"
+            else:
+                snippet = (getattr(r, "text", "") or "")[:120].replace("\n", " ")
+                last_error = f"HTTP {r.status_code}: {snippet}"
             continue
         try:
-            r = httpx.get(
-                url,
-                headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
-                timeout=12,
-            )
-            if r.status_code != 200:
-                entry["error"] = f"HTTP {r.status_code}"
-            else:
-                data = r.json()
-                items = data.get("data") or data.get("models") or []
-                entry["models"] = [str(m.get("id")) for m in items if isinstance(m, dict) and m.get("id")]
-                entry["ok"] = True
+            data = r.json()
         except Exception as e:  # noqa: BLE001
-            entry["error"] = f"{type(e).__name__}: {str(e)[:120]}"
-        out.append(entry)
-    return {"url": url, "groups": out}
+            last_error = f"返回非 JSON: {type(e).__name__}"
+            continue
+        models = _extract_model_ids(data)
+        return {
+            "ok": True, "base_url": raw, "label": label, "url": url,
+            "models": models, "count": len(models),
+        }
+    return {
+        "ok": False, "base_url": raw, "label": label, "url": urls[-1] if urls else "",
+        "models": [], "error": last_error or "获取模型列表失败",
+    }
 
 
 def build_settings_payload(cfg: AppConfig) -> dict[str, Any]:
@@ -360,7 +466,7 @@ def build_settings_payload(cfg: AppConfig) -> dict[str, Any]:
         "persona": load_persona(),
         "interests": load_interests(),
         "quick_replies": quick,
-        "env": env_status(),
+        "env": env_status([e.api_key_env for e in cfg.llm.endpoints]),
         "options": {
             "boards": BOARDS,
             "groups": groups,
