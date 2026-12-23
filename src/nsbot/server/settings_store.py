@@ -167,12 +167,12 @@ def validate_config(new_cfg: AppConfig) -> None:
 
 def apply_config_inplace(target: AppConfig, source: AppConfig) -> None:
     # 保持同一个 cfg 对象：控制台与 Runner 共享它，保存后立即生效
-    for field in ("mode", "site", "monitor", "screening", "limits", "generation", "llm", "ui"):
+    for field in ("mode", "site", "checkin", "monitor", "screening", "limits", "generation", "llm", "ui"):
         setattr(target, field, getattr(source, field))
 
 
 def update_config_section(target_cfg: AppConfig, patch: dict[str, Any]) -> AppConfig:
-    allowed = {"mode", "site", "monitor", "screening", "limits", "generation", "llm", "ui"}
+    allowed = {"mode", "site", "checkin", "monitor", "screening", "limits", "generation", "llm", "ui"}
     patch = {k: v for k, v in (patch or {}).items() if k in allowed}
     raw = target_cfg.model_dump(exclude={"root"})
     _deep_merge(raw, patch)

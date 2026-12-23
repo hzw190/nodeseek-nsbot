@@ -283,6 +283,64 @@ class NodeSeekClient:
             return LoginStatus(False, detail=f"检查登录态失败: {type(e).__name__}: {e}")
         return LoginStatus(False, detail="cookie 中没有有效登录用户（可能已过期，请重新用 Cookie-Editor 导出并运行 uv run nsbot import-cookies）")
 
+    # ---------- 每日签到 ----------
+
+    def attendance_status(self) -> dict[str, Any]:
+        """读取今日签到状态（只读）：GET /api/attendance/board?page=1。
+
+        record 为今日签到记录（已签到含 gain 等字段），未签到时为 None。
+        """
+        url = f"{self.base_url}/api/attendance/board?page=1"
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Referer": f"{self.base_url}/board",
+        }
+        resp = self._request("GET", url, headers=headers, rate_limit=False, retries=1)
+        try:
+            data = resp.json()
+        except Exception as e:  # noqa: BLE001
+            raise SiteError(f"读取签到状态返回非 JSON: {type(e).__name__}") from e
+        if not isinstance(data, dict):
+            raise SiteError("读取签到状态返回格式异常")
+        return data
+
+    def attendance(self, *, random_mode: bool = True) -> dict[str, Any]:
+        """每日签到：POST /api/attendance?random=true|false。
+
+        random_mode=True 为随机鸡腿（页面上的「试试手气」），False 为固定 5 鸡腿。
+        同一账号每天只能成功一次；返回站点 JSON（success/message/current 等）。
+        """
+        flag = "true" if random_mode else "false"
+        url = f"{self.base_url}/api/attendance?random={flag}"
+        # 实测：无 body 会被站点以 404 拒绝；带 JSON body 和 x-csrf-challenge 才通过风控
+        headers = {
+            "Accept": "*/*",
+            "Content-Type": "application/json",
+            "x-csrf-challenge": "simple-token",
+            "Origin": self.base_url,
+            "Referer": f"{self.base_url}/board",
+        }
+        try:
+            resp = self.session.post(url, headers=headers, json={}, timeout=25)
+        except Exception as e:  # noqa: BLE001
+            raise SiteError(f"签到请求网络异常: {type(e).__name__}: {e}") from e
+        status = resp.status_code
+        try:
+            data = resp.json()
+        except Exception as e:  # noqa: BLE001
+            snippet = (resp.text or "")[:200].replace("\n", " ")
+            if status == 401:
+                raise AuthError("签到返回 401：登录态失效") from e
+            if status == 429:
+                raise RateLimitError("签到被限流 HTTP 429") from e
+            if status in (403, 503):
+                raise BlockedError(f"签到被拦截 HTTP {status}: {snippet}", status=status, url=url) from e
+            raise SiteError(f"签到返回非 JSON（HTTP {status}）: {snippet}") from e
+        if not isinstance(data, dict):
+            raise SiteError("签到返回格式异常")
+        # 重复签到等业务失败站点会返回 HTTP 500 + JSON（success=false），交给调用方按 message 判断
+        return data
+
     # ---------- 发表评论 ----------
 
     @staticmethod

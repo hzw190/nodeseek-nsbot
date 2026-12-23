@@ -7,6 +7,16 @@ site:
 browser:
   channel: chrome
   user_agent: null
+checkin:
+  enabled: true
+  random: true
+  time_mode: fixed
+  time: '08:30'
+  random_window:
+  - '08:00'
+  - '10:00'
+  retry_minutes: 30
+  max_attempts: 6
 monitor:
   poll_interval_seconds:
   - 60

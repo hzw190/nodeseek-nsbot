@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any, Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,6 +39,49 @@ class MonitorCfg(BaseModel):
     stale_after_minutes: int = 120
     watch_interval_seconds: list[int] = Field(default_factory=lambda: [45, 120])
     max_watch_posts: int = 300
+
+
+_HHMM_RE = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+
+
+class CheckinCfg(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = False
+    # True = 随机鸡腿（试试手气，random=true）；False = 固定 5 鸡腿
+    random: bool = True
+    # 固定时间 fixed：每天在 time 签到；随机时间 random：每天在 random_window 内随机选一个时刻
+    time_mode: Literal["fixed", "random"] = "fixed"
+    time: str = "08:30"
+    random_window: list[str] = Field(default_factory=lambda: ["08:00", "10:00"])
+    retry_minutes: int = Field(default=30, ge=1, le=1440)
+    max_attempts: int = Field(default=6, ge=1, le=50)
+
+    @field_validator("time")
+    @classmethod
+    def _valid_time(cls, value: str) -> str:
+        text = str(value).strip()
+        if not _HHMM_RE.fullmatch(text):
+            raise ValueError("签到时间需为 HH:MM（00:00–23:59）")
+        return text
+
+    @field_validator("random_window")
+    @classmethod
+    def _valid_random_window(cls, value: list[str]) -> list[str]:
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            raise ValueError("随机时间范围需要两个 HH:MM 时间")
+        out: list[str] = []
+        minutes: list[int] = []
+        for item in value:
+            text = str(item).strip()
+            if not _HHMM_RE.fullmatch(text):
+                raise ValueError("随机时间范围需为 HH:MM（00:00–23:59）")
+            h, m = text.split(":")
+            out.append(text)
+            minutes.append(int(h) * 60 + int(m))
+        if minutes[0] >= minutes[1]:
+            raise ValueError("随机时间范围需满足开始时间早于结束时间")
+        return out
 
 
 class ScreeningCfg(BaseModel):
@@ -166,6 +210,7 @@ class AppConfig(BaseModel):
     mode: Literal["review", "auto"] = "review"
     site: SiteCfg = Field(default_factory=SiteCfg)
     browser: BrowserCfg = Field(default_factory=BrowserCfg)
+    checkin: CheckinCfg = Field(default_factory=CheckinCfg)
     monitor: MonitorCfg = Field(default_factory=MonitorCfg)
     screening: ScreeningCfg = Field(default_factory=ScreeningCfg)
     limits: LimitsCfg = Field(default_factory=LimitsCfg)

@@ -134,6 +134,7 @@ uv run nsbot feedback digest
 | `doctor` | 检查数据库、浏览器、模型目录、登录态和语料 |
 | `init-db` | 单独初始化数据库，平时启动服务时会自动完成 |
 | `import-cookies` / `check-login` | 用 Cookie-Editor 导入论坛 Cookie，或检查当前会话 |
+| `checkin` / `checkin --status` | 立即执行一次每日签到（默认随机鸡腿；`--fixed` 为固定 5 鸡腿），或只查看今日签到状态 |
 | `scan --once --pages 2` | 扫描两页列表并更新观察状态，不生成或发送回复 |
 | `draft --post-id 12345` | 对数据库里已有的帖子强制尝试生成草稿，调试时会跳过部分筛选 |
 | `stats` | 查看当天用量、观察状态和发布队列 |
@@ -141,11 +142,17 @@ uv run nsbot feedback digest
 
 指定配置文件时把选项放在子命令后面，例如 `uv run nsbot run --config config/default.yaml --port 8765`。
 
+## 自动签到
+
+「设置 → 自动签到」中可以开启每日签到，并选择**固定时间**（每天在指定时刻签到）或**随机时间**（每天在设定范围内随机选择一个时刻，同一天内结果稳定）。默认使用随机鸡腿（「试试手气」）；关闭「随机鸡腿签到」则固定获得 5 鸡腿。
+
+自动签到由常驻 `run` 执行：错过设定时间会自动补签，签到失败后按设定间隔重试；签到前会先查询今日状态，已签到不会重复提交。也可以随时运行 `uv run nsbot checkin` 手动签到。
+
 ## 配置与数据
 
 | 文件 | 内容 |
 | --- | --- |
-| [config/default.yaml](../config/default.yaml) | 运行模式、触发条件、发布限额、模型顺序和监听地址 |
+| [config/default.yaml](../config/default.yaml) | 运行模式、每日签到、触发条件、发布限额、模型顺序和监听地址 |
 | [config/interests.yaml](../config/interests.yaml) | 板块、关键词、敏感话题和风险话题 |
 | [config/persona.yaml](../config/persona.yaml) | 称呼、语气、用词和篇幅偏好 |
 | [config/quick_replies.yaml](../config/quick_replies.yaml) | 本地短语、关键词权重、表情和兜底规则 |

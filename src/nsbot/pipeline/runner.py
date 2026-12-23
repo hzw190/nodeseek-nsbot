@@ -34,6 +34,7 @@ from ..store.repo import (
     today_str,
 )
 from ..timeutil import utcnow_naive
+from .checkin import run_checkin
 from .discover import discover_feed
 from .generate import generate_draft_for_post
 from .publish import process_publish_queue
@@ -57,6 +58,7 @@ class Runner:
         self._stop = threading.Event()
         self._next_poll = 0.0
         self._next_login_check = 0.0
+        self._next_checkin_check = 0.0
         self._own_uid: int | None = None
         self._thread: threading.Thread | None = None
         self._rng = random.Random()
@@ -94,8 +96,13 @@ class Runner:
         # 只读检查，不持锁
         with session_scope(self.session_factory) as session:
             paused, _ = is_paused(self.cfg, session)
-            if circuit_status(session).get("open"):
-                return
+            circuit_open = bool(circuit_status(session).get("open"))
+
+        # 每日签到独立于回帖流程：暂停或抓帖熔断期间也按计划执行
+        self._maybe_checkin()
+
+        if circuit_open:
+            return
 
         self._check_login_if_due()
 
@@ -114,6 +121,18 @@ class Runner:
             outcome = process_publish_queue(session, self.cfg, self.client)
         if outcome is not None and outcome.status not in ("deferred",):
             logger.info("publish queue outcome: {} {} {}", outcome.draft_id, outcome.status, outcome.reason)
+
+    def _maybe_checkin(self) -> None:
+        if not self.cfg.checkin.enabled:
+            return
+        mono = time.monotonic()
+        if mono < self._next_checkin_check:
+            return
+        self._next_checkin_check = mono + 30.0
+        try:
+            run_checkin(self.cfg, self.session_factory, self.client)
+        except Exception as e:  # noqa: BLE001 - 签到失败不能影响主循环
+            logger.warning("checkin loop error: {}: {}", type(e).__name__, e)
 
     def _check_login_if_due(self, *, force: bool = False) -> None:
         mono = time.monotonic()

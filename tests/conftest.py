@@ -38,6 +38,7 @@ def cfg(tmp_path: Path) -> AppConfig:
     cfg.paths.browser_profile_dir = str(tmp_path / "profile")
     cfg.paths.stop_file = str(tmp_path / "STOP")
     cfg.generation.kaomoji_probability = 0.0
+    cfg.checkin.enabled = False  # 单元测试不触发每日签到网络请求
     cfg.mode = "review"
     return cfg
 

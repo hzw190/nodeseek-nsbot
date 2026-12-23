@@ -50,3 +50,14 @@
 - 站点首页 SSR 状态里登录用户为 `user` 对象（未登录为 `null`），`check_login()` 读取它判断登录态。
 - `nsbot import-cookies` 读取 Cookie-Editor 导出的 Header String / JSON（剪贴板或 `--file`），写入 `data/storage_state.json`，并根据 `--browser` 同步本机 UA 到 `data/browser_ua.txt`。
 - 登录后待确认项（首次登录时再核）：`/api/content/list-comments?uid=<本人uid>&page=N` 返回结构（用于 `nsbot learn history`，解析器已做宽松适配并在失败时保存 `data/debug/history_raw.json`）。
+
+## 5. 每日签到
+
+来源：签到页 `/board` 与前端 `/static/js/board.*.js`。
+
+- 状态查询（只读）：`GET https://www.nodeseek.com/api/attendance/board?page=1`，返回 `{list, record, order, total}`；`record` 为 `null` 表示今日未签到，已签到时含 `gain`（今日获得鸡腿）等字段。
+- 签到提交：`POST https://www.nodeseek.com/api/attendance?random=true|false`（无 body）。
+  - `random=true` 对应页面的「试试手气」（随机鸡腿）；`random=false` 对应「鸡腿 x 5」（固定 5 鸡腿）。
+  - 返回 `{success, message, current}`；成功时 `current` 为签到后的鸡腿余额，`message` 含获得数量；重复签到返回 `success=false`。
+- `nsbot checkin` 默认按 `config/default.yaml` 的 `checkin.random`（默认 `true`）调用；`run` 常驻时在计划时间后自动执行一次，失败按 `retry_minutes` 重试。
+- 计划时间支持 `checkin.time_mode: fixed`（`checkin.time`，默认 08:30，`site.timezone`）或 `random`（每天在 `checkin.random_window` 范围内以「日期 + 窗口」为种子随机选一个时刻，同一天内结果稳定）。重试间隔 `retry_minutes`、每日最多尝试 `max_attempts`。

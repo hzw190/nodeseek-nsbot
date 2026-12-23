@@ -8,6 +8,7 @@
   const pages = [
     ["limits", "send", "发布与限额"],
     ["monitor", "activity", "帖子监测"],
+    ["checkin", "clock", "自动签到"],
     ["boards", "grid", "板块筛选"],
     ["keywords", "tag", "关键词过滤"],
     ["generation", "spark", "生成与质检"],
@@ -88,6 +89,35 @@
       pair("monitor.trigger_jitter_seconds","触发后随机等待","秒") +
       number("monitor.stale_after_minutes","草稿超时提醒","分钟",1), 2
     ));
+  }
+  function checkinPanel() {
+    const c = settings.config.checkin || {};
+    const fixedField = `<div class="setting-control" data-checkin-fixed>
+      <input type="time" ${binding("config","checkin.time")} aria-label="固定签到时间" required value="${esc(c.time || "08:30")}"></div>`;
+    const windowField = `<div class="setting-control pair" data-checkin-random>
+      <input type="time" ${binding("config","checkin.random_window")} data-index="0" aria-label="随机时间范围开始" required value="${esc(c.random_window?.[0] || "08:00")}">
+      <span>至</span>
+      <input type="time" ${binding("config","checkin.random_window")} data-index="1" aria-label="随机时间范围结束" required value="${esc(c.random_window?.[1] || "10:00")}">
+    </div>`;
+    return toggle("config","checkin.enabled","自动签到","每天自动在 NodeSeek 签到；常驻运行后生效，错过设定时间会自动补签。") +
+      section("签到时间", tiles("checkin.time_mode", [
+        ["fixed","clock","固定时间","每天在指定时间签到"],
+        ["random","activity","随机时间","每天在时间范围内随机选一个时刻"],
+      ])) +
+      section("时间设置", grid(
+        field("固定时间", fixedField) +
+        field("随机时间范围", windowField, "每天在开始和结束时间之间随机选择一个时刻。"), 2
+      )) +
+      toggle("config","checkin.random","随机鸡腿签到","开启后使用「试试手气」随机鸡腿；关闭则为固定 5 鸡腿。") +
+      section("重试规则", grid(
+        number("checkin.retry_minutes","失败重试间隔","分钟",1,1440) +
+        number("checkin.max_attempts","每天最多尝试","次",1,50), 2
+      ), "签到前会先检查今日状态，已签到不会重复提交。");
+  }
+  function syncCheckinMode() {
+    const mode = $('input[name="checkin.time_mode"]:checked')?.value || "fixed";
+    $$("[data-checkin-fixed]").forEach(el => { el.closest(".setting-field").hidden = mode !== "fixed"; });
+    $$("[data-checkin-random]").forEach(el => { el.closest(".setting-field").hidden = mode !== "random"; });
   }
   function boardPanel() {
     const boards = settings.interests.boards;
@@ -242,13 +272,13 @@
   }
 
   function render() {
-    const panels = { limits: publishPanel, monitor: monitorPanel, boards: boardPanel, keywords: keywordsPanel,
+    const panels = { limits: publishPanel, monitor: monitorPanel, checkin: checkinPanel, boards: boardPanel, keywords: keywordsPanel,
       generation: generationPanel, persona: personaPanel, quick: quickPanel, models: modelsPanel };
     root.innerHTML = `<div class="settings-layout">
       <aside class="panel settings-nav">
         <h1>设置</h1>
-        <nav aria-label="设置分类">${pages.map(([key,symbol,title],i) =>
-          `${i === 4 || i === 7 ? "<hr>" : ""}<button data-page="${key}" aria-controls="settings-${key}">
+        <nav aria-label="设置分类">${pages.map(([key,symbol,title]) =>
+          `${key === "generation" || key === "models" ? "<hr>" : ""}<button data-page="${key}" aria-controls="settings-${key}">
             ${icon(symbol)}${title}<span class="dirty-mark" hidden aria-label="有未保存的更改"></span></button>`).join("")}</nav>
       </aside>
       <div class="panel settings-body">
@@ -275,6 +305,7 @@
     </dialog>`;
     applyCatalog();
     updateBoards();
+    syncCheckinMode();
     $$("[data-quick]").forEach(updateFallback);
     baseline = collect();
     show(current, false);
@@ -376,10 +407,15 @@
     $$("[data-s]").forEach(el => {
       const { s, p, index, scale } = el.dataset;
       const obj = payload[s];
-      if (el.hasAttribute("data-list") || index != null) {
+      if (el.hasAttribute("data-list")) {
         const items = get(obj,p) || [];
         if (el.checked) items.push(el.value);
-        if (index != null) items[Number(index)] = el.value === "" ? null : Number(el.value);
+        setPath(obj,p,items);
+        return;
+      }
+      if (index != null) {
+        const items = [...(get(obj,p) || [])];
+        items[Number(index)] = el.value === "" ? null : el.type === "time" ? el.value : Number(el.value);
         setPath(obj,p,items);
         return;
       }
@@ -432,8 +468,13 @@
   function validate() {
     for (const input of $$(".setting-control input")) {
       input.setCustomValidity("");
-      if (input.dataset.index === "1" && Number(input.value) < Number($("input",input.parentElement).value)) {
-        input.setCustomValidity("最大值不能小于最小值");
+      if (input.dataset.index === "1") {
+        const first = $("input", input.parentElement);
+        if (input.type === "time" && first?.type === "time") {
+          if (input.value && first.value && input.value <= first.value) input.setCustomValidity("结束时间必须晚于开始时间");
+        } else if (Number(input.value) < Number(first.value)) {
+          input.setCustomValidity("最大值不能小于最小值");
+        }
       }
       if (input.dataset.p === "generation.short_reply_max_chars" &&
           Number(input.value) > Number($('[data-p="generation.max_length_chars"]').value)) {
@@ -567,6 +608,7 @@
       el.checked = true;
       toast("至少保留一个监测来源");
     }
+    if (el.dataset.p === "checkin.time_mode") syncCheckinMode();
     updateDirty();
   });
   root.addEventListener("input", ev => {

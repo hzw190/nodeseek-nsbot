@@ -65,6 +65,39 @@ def test_settings_get_and_update_config(iso):
     assert cfg.limits.daily_publish_limit == 15
 
 
+def test_settings_checkin_config(iso):
+    cfg, factory, tmp = iso
+    client = login_console(TestClient(create_app(cfg, factory)))
+    r = client.post(
+        "/api/settings/config",
+        json={
+            "checkin": {
+                "enabled": True,
+                "random": False,
+                "time_mode": "random",
+                "random_window": ["09:00", "11:00"],
+                "retry_minutes": 15,
+            }
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert cfg.checkin.enabled is True
+    assert cfg.checkin.random is False
+    assert cfg.checkin.time_mode == "random"
+    assert cfg.checkin.random_window == ["09:00", "11:00"]
+    assert cfg.checkin.retry_minutes == 15
+    yaml_text = (tmp / "config" / "default.yaml").read_text(encoding="utf-8")
+    assert "time_mode: random" in yaml_text
+    assert "09:00" in yaml_text and "11:00" in yaml_text
+
+    r = client.post("/api/settings/config", json={"checkin": {"random_window": ["11:00", "09:00"]}})
+    assert r.status_code == 400
+    assert cfg.checkin.random_window == ["09:00", "11:00"]
+    r = client.post("/api/settings/config", json={"checkin": {"time": "8:30"}})
+    assert r.status_code == 400
+    assert cfg.checkin.time == "08:30"
+
+
 def test_settings_llm_providers_are_direct_api_not_magpie(iso):
     cfg, factory, _tmp = iso
     client = login_console(TestClient(create_app(cfg, factory)))
@@ -241,6 +274,15 @@ def test_settings_page_ui_renders_and_saves(iso):
         page.locator('[data-page="monitor"]').click()
         page.locator('input[value="postTime"]').check()
         page.locator('input[value="replyTime"]').uncheck()
+        page.locator('[data-page="checkin"]').click()
+        expect(page.locator("#settings-checkin")).to_contain_text("随机时间")
+        page.locator('[data-p="checkin.time_mode"][value="random"]').check()
+        expect(page.locator('[data-p="checkin.time"]')).to_be_hidden()
+        window = page.locator('[data-p="checkin.random_window"]')
+        expect(window.nth(0)).to_be_visible()
+        window.nth(0).fill("09:00")
+        window.nth(1).fill("11:00")
+        page.locator('[data-p="checkin.random"]').uncheck()
         page.locator('[data-page="boards"]').click()
         page.locator('[data-p="boards.include"][value="技术"]').check()
         page.locator('[data-p="boards.exclude"][value="拼车"]').uncheck()
@@ -265,6 +307,9 @@ def test_settings_page_ui_renders_and_saves(iso):
         assert "拼车" not in state["interests"]["boards"]["exclude"]
         assert cfg.monitor.feed_tabs == ["postTime"]
         assert cfg.generation.llm_judge_enabled and cfg.generation.kaomoji_probability == 0.35
+        assert cfg.checkin.time_mode == "random"
+        assert cfg.checkin.random_window == ["09:00", "11:00"]
+        assert cfg.checkin.random is False
         page.locator("#btn-settings-reload").click()
         expect(page.locator("#toast")).to_contain_text("已重新载入")
         page.locator('[data-page="keywords"]').click()

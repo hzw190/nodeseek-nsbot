@@ -188,6 +188,65 @@ def cmd_check_login(config: str | None = CONFIG_OPT):
         raise typer.Exit(code=1)
 
 
+@app.command("checkin")
+def cmd_checkin(
+    config: str | None = CONFIG_OPT,
+    fixed: bool = typer.Option(False, "--fixed", help="固定 5 鸡腿签到（默认按配置使用随机鸡腿 / 试试手气）"),
+    status: bool = typer.Option(False, "--status", help="只查询今日签到状态，不执行签到"),
+):
+    """NodeSeek 每日签到（默认随机鸡腿；常驻 run 也会在设定时间自动签到）。"""
+    cfg = _cfg(config)
+    from .site.client import NodeSeekClient
+
+    client = NodeSeekClient(cfg)
+    if status:
+        try:
+            board = client.attendance_status()
+        except Exception as e:  # noqa: BLE001
+            console.print(f"[red]查询签到状态失败：{type(e).__name__}: {e}[/red]")
+            raise typer.Exit(code=1)
+        record = board.get("record")
+        if record:
+            from .pipeline.checkin import record_gain
+
+            gain = record_gain(record)
+            suffix = f"，获得鸡腿 {gain} 个" if gain is not None else ""
+            console.print(f"[green]今日已签到[/green]{suffix}，当前排名第 {board.get('order')}")
+        else:
+            mode = "随机鸡腿" if cfg.checkin.random else "固定 5 鸡腿"
+            console.print(
+                f"[yellow]今日还未签到[/yellow]（自动签到：{'开启' if cfg.checkin.enabled else '关闭'}，"
+                f"每天 {cfg.checkin.time}，{mode}）"
+            )
+        return
+
+    engine, factory = _db(cfg)
+    from .pipeline.checkin import run_checkin
+
+    try:
+        res = run_checkin(cfg, factory, client, force=True, random_mode=False if fixed else None)
+    finally:
+        engine.dispose()
+    if res is None:
+        console.print("[yellow]未执行签到[/yellow]")
+        raise typer.Exit(code=1)
+    mode = "随机鸡腿" if res.random_mode else "固定鸡腿"
+    if res.status == "done":
+        parts = [f"[green]签到成功[/green]（{mode}）：{res.message}"]
+        if res.gain is not None:
+            parts.append(f"获得鸡腿 {res.gain} 个")
+        if res.coin is not None:
+            parts.append(f"当前鸡腿 {res.coin}")
+        if res.order is not None:
+            parts.append(f"今日排名第 {res.order}")
+        console.print("，".join(parts))
+    elif res.status == "already":
+        console.print(f"[green]今日已签到[/green]（{mode}）：{res.message}")
+    else:
+        console.print(f"[red]签到失败[/red]（{mode}）：{res.message}")
+        raise typer.Exit(code=1)
+
+
 @app.command("import-cookies")
 def cmd_import_cookies(
     config: str | None = CONFIG_OPT,
