@@ -38,6 +38,7 @@
     enter: "M20 5v8a2 2 0 0 1-2 2H4m5-5-5 5 5 5",
     undo: "M3 6v6h6m-6 0 3-3a9 9 0 0 1 15 7",
     skip: "m4 5 11 7-11 7zM19 5v14",
+    trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5",
     dislike: "M17 14V4h-11q-2 0-2.5 2L2 12q-.5 3 2.5 3H10l-1 5a2 2 0 0 0 3 1l5-7h3a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3",
     x: "M6 6l12 12M6 18 18 6", check: "m4 12 5 5L20 6",
     photo: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 18l5-5 3 3 5-6 5 6M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
@@ -59,13 +60,18 @@
   const selected = () => state.visible.find(d => d.id === selectedId());
   const draftText = d => state.edits.get(d.id) ?? d.final_text ?? "";
   const pad = n => String(n).padStart(2, "0");
+  const parseTime = iso => {
+    if (!iso) return new Date(NaN);
+    const s = String(iso);
+    return new Date(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s) ? s : `${s}Z`);
+  };
   const time = iso => {
     if (!iso) return "—";
-    const date = new Date(iso);
+    const date = parseTime(iso);
     return `${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
   };
   function ago(iso) {
-    const min = Math.floor((Date.now() - new Date(iso)) / 60000);
+    const min = Math.floor((Date.now() - parseTime(iso)) / 60000);
     if (!iso || !Number.isFinite(min)) return "";
     if (min < 1) return "刚刚";
     if (min < 60) return `${min} 分钟前`;
@@ -232,6 +238,13 @@
   }
   function renderList() {
     const tab = state.tab, term = $("#search").value.trim().toLowerCase();
+    const staleCount = state.queue.stale_count || 0;
+    const staleMins = state.queue.stale_after_minutes ?? 120;
+    const cleanupBtn = $("#cleanup-stale");
+    cleanupBtn.hidden = !pending() || staleCount <= 0;
+    cleanupBtn.title = `清理超过 ${staleMins} 分钟未处理的待审核草稿（共 ${staleCount} 条），标记为已跳过`;
+    cleanupBtn.setAttribute("aria-label", `清理超时草稿 ${staleCount} 条`);
+    $("#cleanup-stale-count").textContent = staleCount;
     const list = state.queue[tab].filter(d => !state.later.has(d.id) && (!term ||
       [d.post_title, d.author, d.category, d.final_text, draftText(d)].some(v => v?.toLowerCase().includes(term))));
     const sort = $("#sort").value;
@@ -561,6 +574,26 @@
     }
   }
 
+  async function cleanupStale() {
+    const count = state.queue.stale_count || 0;
+    if (!count || state.busy.has("cleanup-stale")) return;
+    const mins = state.queue.stale_after_minutes ?? 120;
+    if (!confirm(`确认将 ${count} 条超过 ${mins} 分钟未处理的待审核草稿标记为已跳过吗？`)) return;
+    const button = $("#cleanup-stale");
+    state.busy.add("cleanup-stale");
+    button.disabled = true;
+    try {
+      const res = await api("drafts/cleanup-stale", {});
+      toast(`已清理 ${res.cleaned ?? 0} 条超时草稿`);
+      await refresh();
+    } catch (err) {
+      toast("清理失败 · " + err.message);
+    } finally {
+      state.busy.delete("cleanup-stale");
+      button.disabled = false;
+    }
+  }
+
   async function toggleSystem(button) {
     if (!state.stats) return;
     const pause = button.id === "btn-pause";
@@ -609,6 +642,7 @@
       return choose(state.visible[index].id);
     }
     if (b.id === "restore") { state.later.clear(); return renderList(); }
+    if (b.id === "cleanup-stale") return cleanupStale();
     if (b.dataset.cand || b.id === "undo") {
       const ta = $(".reply-text");
       ta.value = b.dataset.cand ?? selected().final_text;

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from nsbot.config import GenerationCfg, load_persona
 from nsbot.pipeline.ai_taste import score_ai_taste
-from nsbot.pipeline.dedupe import is_near_duplicate, normalize_reply_text
-from nsbot.pipeline.safety import check_post_safety, check_reply_safety
+from nsbot.pipeline.filters import is_near_duplicate, normalize_reply_text
+from nsbot.pipeline.filters import check_post_safety, check_reply_safety
 from nsbot.pipeline.select import evaluate_post
-from nsbot.pipeline.timing import effective_daily_limit, stable_jitter_seconds
+from nsbot.util import effective_daily_limit, stable_jitter_seconds
 from datetime import date
 
 from .conftest import make_post
@@ -92,7 +92,7 @@ def test_safety_filters():
 
 def test_select_rules(cfg, db):
     engine, factory = db
-    from nsbot.store.db import session_scope
+    from nsbot.db import session_scope
 
     with session_scope(factory) as s:
         p = make_post(s, post_id=1, comment_count=11, page_count=2, floor_count=11)
@@ -116,7 +116,7 @@ def test_select_rules(cfg, db):
 
 def test_select_never_randomly_skipped(cfg, db):
     engine, factory = db
-    from nsbot.store.db import session_scope
+    from nsbot.db import session_scope
 
     with session_scope(factory) as s:
         p = make_post(s, post_id=2)

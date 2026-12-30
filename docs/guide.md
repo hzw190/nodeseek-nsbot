@@ -28,7 +28,7 @@
 | 每日生成 | 最多 100 条草稿，后来跳过的也计入 |
 | 每日发布 | 最多 20 条，逐步提高上限功能默认关闭 |
 | 滚动上限 | 过去 1 小时最多 20 条，过去 10 分钟最多 5 条 |
-| 两条之间的间隔 | 逐条审核 15–45 秒，自动发布 6–25 分钟 |
+| 两条之间的间隔 | 逐条审核 4–8 分钟，自动发布 6–25 分钟 |
 
 「暂停运行」只会停止监测与生成，不会阻止发布：已确认的回复仍会按发布队列和限额继续发送。恢复运行前，记得先看一眼「发布队列」。
 
@@ -141,6 +141,7 @@ uv run nsbot feedback digest
 | `scan --once --pages 2` | 扫描两页列表并更新观察状态，不生成或发送回复 |
 | `draft --post-id 12345` | 对数据库里已有的帖子强制尝试生成草稿，调试时会跳过部分筛选 |
 | `stats` | 查看当天用量、观察状态和发布队列 |
+| `cleanup` | 立即清理超过保留天数的审核记录、反馈、审计日志和帖子快照（`--days 15` 可临时覆盖天数） |
 | `pause` / `resume` | 暂停或恢复监测与生成（已确认的回复继续发布），暂停状态在重启后保留 |
 
 指定配置文件时把选项放在子命令后面，例如 `uv run nsbot run --config config/default.yaml --port 8765`。
@@ -151,11 +152,19 @@ uv run nsbot feedback digest
 
 自动签到由常驻 `run` 执行：错过设定时间会自动补签，签到失败后按设定间隔重试；签到前会先查询今日状态，已签到不会重复提交。也可以随时运行 `uv run nsbot checkin` 手动签到。
 
+## 数据清理
+
+「设置 → 数据清理」控制数据库的过期数据清理。默认开启，每 6 小时检查一次，保留最近 30 天。
+
+会清理超过保留天数的**已拒绝 / 已跳过 / 已失败 / 已发布**草稿、反馈记录、审计日志、帖子快照和过期控制台会话；待审核与发布队列中的草稿不会被删除。超过「草稿超时提醒」仍未处理的待审核草稿会先标记为已跳过。
+
+常驻 `run` 会按设定间隔自动执行清理（暂停或熔断期间也会继续）。也可以在设置页点击「立即清理过期数据」，或运行 `uv run nsbot cleanup`（加 `--days 15` 可临时覆盖保留天数）。
+
 ## 配置与数据
 
 | 文件 | 内容 |
 | --- | --- |
-| [config/default.yaml](../config/default.yaml) | 运行模式、每日签到、触发条件、发布限额、模型顺序和监听地址 |
+| [config/default.yaml](../config/default.yaml) | 运行模式、每日签到、数据清理、触发条件、发布限额、模型顺序和监听地址 |
 | [config/interests.yaml](../config/interests.yaml) | 板块、关键词、敏感话题和风险话题 |
 | [config/persona.yaml](../config/persona.yaml) | 称呼、语气、用词和篇幅偏好 |
 | [config/quick_replies.yaml](../config/quick_replies.yaml) | 本地短语、关键词权重、表情和兜底规则 |
@@ -200,7 +209,7 @@ uv run nsbot feedback digest
 
 ## 开发与测试
 
-[站点解析](../src/nsbot/site/) 负责把页面转成帖子和评论，[处理流程](../src/nsbot/pipeline/) 负责筛选、起草和发布，[学习模块](../src/nsbot/learning/) 负责语料和反馈。[控制台](../src/nsbot/server/) 使用 FastAPI 和原生 JavaScript，[数据层](../src/nsbot/store/) 使用 SQLAlchemy 和 SQLite。
+代码按职责扁平组织在 `src/nsbot/` 下：[页面解析](../src/nsbot/parsers.py) 与 [站点客户端](../src/nsbot/client.py) 负责抓取和解析，[处理流程](../src/nsbot/pipeline/) 负责筛选、起草和发布，[学习与反馈](../src/nsbot/learn.py) 负责语料整理，[控制台](../src/nsbot/server/) 使用 FastAPI 和原生 JavaScript，[数据层](../src/nsbot/db.py) 使用 SQLAlchemy 和 SQLite。
 
 ```bash
 uv sync

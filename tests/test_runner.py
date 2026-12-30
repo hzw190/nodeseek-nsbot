@@ -3,10 +3,11 @@ from __future__ import annotations
 import time
 
 from nsbot.pipeline import publish as pub
+from nsbot.pipeline import runner as runner_mod
 from nsbot.pipeline.runner import Runner
-from nsbot.store.db import session_scope
-from nsbot.store.models import Draft, Post
-from nsbot.store.repo import set_paused
+from nsbot.db import session_scope
+from nsbot.models import Draft, Post
+from nsbot.repo import set_paused
 
 from .conftest import make_draft, make_post
 from .test_generator import GOOD, FakeLLM
@@ -81,3 +82,43 @@ def test_runner_skips_ineligible_post(db, cfg):
         assert s.query(Draft).count() == 0
         p = s.get(Post, 5002)
         assert p.status == "skipped" and "board_excluded" in p.skip_reason
+
+
+def test_runner_backs_off_after_precheck_retry(db, cfg, monkeypatch):
+    engine, factory = db
+    calls = []
+
+    def fake_queue(session, cfg, client):
+        calls.append(1)
+        return pub.PublishOutcome("d1", "deferred", "precheck_retry:SiteError")
+
+    monkeypatch.setattr(runner_mod, "process_publish_queue", fake_queue)
+    runner = Runner(cfg, factory, llm=FakeLLM([]), client=DummyClient())
+    runner._next_poll = time.monotonic() + 9999
+    runner._next_login_check = time.monotonic() + 9999
+    runner._loop_once()
+    runner._loop_once()
+    assert len(calls) == 1
+    assert runner._next_publish_try > time.monotonic()
+
+
+def test_runner_runs_scheduled_cleanup(db, cfg, monkeypatch):
+    engine, factory = db
+    calls = []
+
+    def fake_cleanup(session, cfg, **kwargs):
+        calls.append(1)
+        return {"total": 0}
+
+    monkeypatch.setattr(runner_mod, "cleanup_database", fake_cleanup)
+    runner = Runner(cfg, factory, llm=FakeLLM([]), client=DummyClient())
+    runner._next_poll = time.monotonic() + 9999
+    runner._next_login_check = time.monotonic() + 9999
+    runner._loop_once()
+    runner._loop_once()
+    assert len(calls) == 1
+    assert runner._next_cleanup_check > time.monotonic()
+    cfg.retention.enabled = False
+    runner._next_cleanup_check = 0.0
+    runner._loop_once()
+    assert len(calls) == 1

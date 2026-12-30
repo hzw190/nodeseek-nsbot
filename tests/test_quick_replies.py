@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import re
 
-from nsbot.pipeline.quick_replies import classify_group, generate_quick_reply, load_quick_config
+from nsbot.pipeline.replies import classify_group, generate_quick_reply, load_quick_config
 
 PUNCT_RE = re.compile(r"[，,。.；;！!？?、…~～:：()（）\[\]【】「」『』\"'“”‘’]")
 STICKER_RE = re.compile(r":[a-z]{1,8}\d{1,5}:")

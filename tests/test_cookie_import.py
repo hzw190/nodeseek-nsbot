@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from nsbot.site.cookie_import import import_cookie_text, parse_cookie_text
+from nsbot.cookie_import import import_cookie_text, parse_cookie_text
 
 
 def test_parse_raw_cookie_string():

@@ -1,6 +1,7 @@
 """在隔离的 FastAPI 测试实例上验证审核交互，不连接实际控制台或论坛。"""
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 
 from nsbot.server.app import create_app
-from nsbot.store.db import session_scope
+from nsbot.db import session_scope
+from nsbot.models import Draft
+from nsbot.util import utcnow_naive
 
 from .conftest import add_comments, login_console, make_draft, make_post
 
@@ -163,3 +166,20 @@ def test_navigation_and_pause(console):
     expect(page.locator("#idle")).to_contain_text("暂无排队中的回复")
     expect(page.locator("#mode")).to_contain_text("逐条审核")
 
+
+
+def test_cleanup_stale_ui(console, cfg, db):
+    page = console
+    _, factory = db
+    with session_scope(factory) as s:
+        draft = s.get(Draft, "draft-1")
+        draft.created_at = utcnow_naive() - timedelta(minutes=cfg.monitor.stale_after_minutes + 5)
+    page.locator("#btn-refresh").click()
+    expect(page.locator("#cleanup-stale")).to_be_visible()
+    expect(page.locator("#cleanup-stale .cleanup-label")).to_have_text("清理超时")
+    expect(page.locator("#cleanup-stale-count")).to_have_text("1")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#cleanup-stale").click()
+    expect(page.locator("#toast")).to_contain_text("已清理 1 条超时草稿")
+    expect(page.locator(".draft")).to_have_count(1)
+    expect(page.locator("#cleanup-stale")).to_be_hidden()

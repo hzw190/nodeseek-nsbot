@@ -5,13 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..config import AppConfig
-from ..timeutil import local_today, tz, utcnow_naive
-from .models import AuditLog, DailyStat, Draft, KVState, PublishedReply
-
+from .config import AppConfig
+from .models import AuditLog, ConsoleSession, DailyStat, Draft, Feedback, KVState, Post, PostSnapshot, PublishedReply
+from .util import local_today, tz, utcnow_naive
 
 # ---------- KV ----------
 
@@ -214,9 +213,15 @@ def circuit_status(session: Session) -> dict[str, Any]:
             is_open = datetime.fromisoformat(open_until) > utcnow_naive()
         except ValueError:
             is_open = False
+    display_until = None
+    if is_open and open_until:
+        try:
+            display_until = datetime.fromisoformat(open_until).replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        except ValueError:
+            display_until = open_until
     return {
         "open": is_open,
-        "open_until": open_until if is_open else None,
+        "open_until": display_until,
         "reason": val.get("reason", "") if is_open else "",
         "failures": int(val.get("failures", 0)),
     }
@@ -260,3 +265,62 @@ def reset_publish_failures(session: Session) -> None:
     set_kv(session, "consecutive_failures", {"count": 0, "at": utcnow_naive().isoformat()})
     if circuit_status(session).get("open"):
         close_circuit(session)
+
+
+# ---------- 数据清理 ----------
+
+def expire_stale_drafts(session: Session, cfg: AppConfig, *, now: datetime | None = None) -> int:
+    """把超过 stale_after_minutes 未处理的待审核草稿标记为已跳过。"""
+    now = now or utcnow_naive()
+    cutoff = now - timedelta(minutes=cfg.monitor.stale_after_minutes)
+    drafts = session.scalars(
+        select(Draft).where(Draft.status.in_(["pending_review", "stale"]), Draft.created_at < cutoff)
+    ).all()
+    if not drafts:
+        return 0
+    for draft in drafts:
+        draft.status = "skipped"
+        draft.reviewed_at = now
+        post = session.get(Post, draft.post_id)
+        if post is not None and post.status in ("drafted", "eligible"):
+            post.status = "skipped"
+            post.skip_reason = "stale_cleanup"
+    bump_daily(session, today_str(cfg), skipped=len(drafts))
+    audit(session, "stale_cleanup", count=len(drafts), stale_after_minutes=cfg.monitor.stale_after_minutes)
+    return len(drafts)
+
+
+def cleanup_database(
+    session: Session, cfg: AppConfig, *, now: datetime | None = None, days: int | None = None
+) -> dict[str, int]:
+    """按保留天数清理过期审核信息：已处理草稿、反馈、审计日志、帖子快照、过期会话。
+
+    待审核与发布队列中的草稿不会被删除；超时未处理的待审核草稿会先标记为已跳过。
+    """
+    now = now or utcnow_naive()
+    keep_days = int(days if days is not None else cfg.retention.days)
+    cutoff = now - timedelta(days=keep_days)
+    counts: dict[str, int] = {"stale_drafts": expire_stale_drafts(session, cfg, now=now)}
+    counts["drafts"] = session.execute(
+        delete(Draft).where(
+            Draft.status.in_(["rejected", "skipped", "failed", "published"]),
+            Draft.updated_at < cutoff,
+        )
+    ).rowcount or 0
+    counts["feedback"] = session.execute(delete(Feedback).where(Feedback.created_at < cutoff)).rowcount or 0
+    counts["audit_log"] = session.execute(delete(AuditLog).where(AuditLog.ts < cutoff)).rowcount or 0
+    counts["post_snapshots"] = session.execute(
+        delete(PostSnapshot).where(PostSnapshot.captured_at < cutoff)
+    ).rowcount or 0
+    counts["sessions"] = session.execute(
+        delete(ConsoleSession).where(ConsoleSession.expires_at <= now)
+    ).rowcount or 0
+    counts["total"] = sum(counts.values())
+    # 本次清理产生的统计与审计在本轮数据删除之后写入，不会被自己删掉
+    set_kv(
+        session,
+        "cleanup_status",
+        {"at": now.isoformat(), "days": keep_days, "counts": counts},
+    )
+    audit(session, "data_cleanup", retention_days=keep_days, **counts)
+    return counts

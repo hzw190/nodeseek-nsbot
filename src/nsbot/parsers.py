@@ -12,16 +12,16 @@
 from __future__ import annotations
 
 import base64
-import html as html_lib
 import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+import html as html_lib
 from bs4 import BeautifulSoup
 
-from ..timeutil import parse_site_time
+from .util import parse_site_time
 
 _POST_HREF_RE = re.compile(r"/post-(\d+)-(\d+)")
 _SPACE_HREF_RE = re.compile(r"/space/(\d+)")
@@ -92,9 +92,6 @@ class PostDetail:
     @property
     def max_floor(self) -> int:
         return max((c.floor_index for c in self.comments), default=0)
-
-    def replies_only(self) -> list[CommentData]:
-        return [c for c in self.comments if c.floor_index > 0]
 
 
 def _to_int(value: Any, default: int = 0) -> int:

@@ -20,18 +20,9 @@ from typing import Any
 from curl_cffi import requests as curl_requests
 from loguru import logger
 
-from ..config import AppConfig
-from ..net.ratelimit import RateLimiter, jitter_sleep
-from ..timeutil import utcnow_naive
-from .parsers import (
-    ParseError,
-    PostDetail,
-    feed_url,
-    parse_feed,
-    parse_post_page,
-    post_url,
-)
-
+from .config import AppConfig
+from .parsers import ParseError, PostDetail, feed_url, parse_feed, parse_post_page, post_url
+from .util import RateLimiter
 
 class SiteError(RuntimeError):
     pass
@@ -46,6 +37,10 @@ class BlockedError(SiteError):
         super().__init__(message)
         self.status = status
         self.url = url
+
+
+class NotFoundError(SiteError):
+    """页面不存在（帖子已删除等），重试无意义。"""
 
 
 class RateLimitError(SiteError):
@@ -200,7 +195,7 @@ class NodeSeekClient:
             if status in (401,):
                 raise AuthError(f"HTTP 401 未登录或登录失效: {url}")
             if status == 404:
-                raise SiteError(f"HTTP 404 not found: {url}")
+                raise NotFoundError(f"HTTP 404 not found: {url}")
             snippet = (resp.text or "")[:200].replace("\n", " ")
             if attempt < retries and status >= 500:
                 time.sleep(3 + attempt * 3)

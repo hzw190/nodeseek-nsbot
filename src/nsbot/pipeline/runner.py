@@ -15,32 +15,19 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..config import AppConfig
-from ..llm import LLMClient
-from ..site.client import BlockedError, NodeSeekClient, RateLimitError, SiteError
-from ..site.parsers import ParseError
-from ..store.db import session_scope
-from ..store.models import Post
-from ..store.repo import (
-    audit,
-    bump_daily,
-    circuit_status,
-    count_drafts_today,
-    get_kv,
-    is_paused,
-    open_circuit,
-    recently_replied_authors,
-    set_kv,
-    today_str,
-)
-from ..timeutil import utcnow_naive
 from .checkin import run_checkin
-from .discover import discover_feed
+from .discover import discover_feed, process_watch_candidates
 from .generate import generate_draft_for_post
 from .publish import process_publish_queue
 from .select import evaluate_post
-from .watch import process_watch_candidates
-
+from ..client import BlockedError, NodeSeekClient, RateLimitError, SiteError
+from ..config import AppConfig
+from ..db import session_scope
+from ..llm import LLMClient
+from ..models import Post
+from ..parsers import ParseError
+from ..repo import audit, bump_daily, circuit_status, cleanup_database, count_drafts_today, get_kv, is_paused, open_circuit, recently_replied_authors, set_kv, today_str
+from ..util import utcnow_naive
 
 class Runner:
     def __init__(
@@ -57,8 +44,10 @@ class Runner:
         self.client = client or NodeSeekClient(cfg)
         self._stop = threading.Event()
         self._next_poll = 0.0
+        self._next_publish_try = 0.0
         self._next_login_check = 0.0
         self._next_checkin_check = 0.0
+        self._next_cleanup_check = 0.0
         self._own_uid: int | None = None
         self._thread: threading.Thread | None = None
         self._rng = random.Random()
@@ -100,6 +89,8 @@ class Runner:
 
         # 每日签到独立于回帖流程：暂停或抓帖熔断期间也按计划执行
         self._maybe_checkin()
+        # 数据库定时清理同样独立于监测/发布：暂停或熔断期间仍清理过期审核信息
+        self._maybe_cleanup()
 
         if circuit_open:
             return
@@ -117,9 +108,19 @@ class Runner:
             self._generate_due()
 
         # 发布队列：每轮最多处理一条；不满足限流条件时直接跳过。会话内部在每次网络请求前都会 commit 释放锁
+        if time.monotonic() < self._next_publish_try:
+            return
         with session_scope(self.session_factory) as session:
             outcome = process_publish_queue(session, self.cfg, self.client)
-        if outcome is not None and outcome.status not in ("deferred",):
+        if outcome is None:
+            return
+        if outcome.status == "deferred" and (
+            outcome.reason.startswith("precheck_retry") or outcome.reason.startswith("precheck_blocked")
+        ):
+            # 发布前复检失败：退避重试，避免循环高频请求触发风控
+            self._next_publish_try = time.monotonic() + 60.0
+            logger.warning("publish precheck deferred: {} {}", outcome.draft_id, outcome.reason)
+        elif outcome.status not in ("deferred",):
             logger.info("publish queue outcome: {} {} {}", outcome.draft_id, outcome.status, outcome.reason)
 
     def _maybe_checkin(self) -> None:
@@ -133,6 +134,21 @@ class Runner:
             run_checkin(self.cfg, self.session_factory, self.client)
         except Exception as e:  # noqa: BLE001 - 签到失败不能影响主循环
             logger.warning("checkin loop error: {}: {}", type(e).__name__, e)
+
+    def _maybe_cleanup(self) -> None:
+        if not self.cfg.retention.enabled:
+            return
+        mono = time.monotonic()
+        if mono < self._next_cleanup_check:
+            return
+        self._next_cleanup_check = mono + max(1, int(self.cfg.retention.interval_hours)) * 3600
+        try:
+            with session_scope(self.session_factory) as session:
+                res = cleanup_database(session, self.cfg)
+            if res.get("total"):
+                logger.info("database cleanup: {}", res)
+        except Exception as e:  # noqa: BLE001 - 清理失败不能影响主循环
+            logger.warning("database cleanup error: {}: {}", type(e).__name__, e)
 
     def _check_login_if_due(self, *, force: bool = False) -> None:
         mono = time.monotonic()

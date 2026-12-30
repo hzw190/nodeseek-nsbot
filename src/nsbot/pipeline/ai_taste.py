@@ -122,15 +122,6 @@ class TasteResult:
     needs_rewrite: bool = False
     rejected: bool = False
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "score": self.score,
-            "flags": self.flags,
-            "blocking": self.blocking,
-            "needs_rewrite": self.needs_rewrite,
-            "rejected": self.rejected,
-        }
-
 
 def _count_chars(text: str) -> int:
     """按可见字符数计长度（不含空白）。"""

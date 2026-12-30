@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import timedelta
 
 from nsbot.pipeline.discover import discover_feed
-from nsbot.pipeline.watch import process_watch_candidates
-from nsbot.site.parsers import CommentData, FeedPost, PostDetail
-from nsbot.store.db import session_scope
-from nsbot.store.models import Comment, Post
-from nsbot.timeutil import utcnow_naive
+from nsbot.pipeline.discover import process_watch_candidates
+from nsbot.client import NotFoundError
+from nsbot.parsers import CommentData, FeedPost, PostDetail
+from nsbot.db import session_scope
+from nsbot.models import Comment, Post
+from nsbot.util import utcnow_naive
 
 from .conftest import make_post
 
@@ -226,3 +227,16 @@ def test_watch_max_checks_limits_requests(db, cfg):
         res = process_watch_candidates(s, cfg, client, max_checks=1)
         assert res.checked == 1
         assert len(client.fetch_calls) == 1
+
+
+def test_watch_skips_deleted_post(db, cfg):
+    engine, factory = db
+    with session_scope(factory) as s:
+        make_post(s, post_id=207, comment_count=12, page_count=2, floor_count=10, age_minutes=10, status="watching")
+    client = FakeClient(details={(207, 1): NotFoundError("HTTP 404 not found")})
+    with session_scope(factory) as s:
+        res = process_watch_candidates(s, cfg, client, max_checks=5)
+        p = s.get(Post, 207)
+        assert p.status == "skipped" and p.skip_reason == "post_not_found"
+        assert res.skipped == [(207, "post_not_found")]
+        assert res.errors == []

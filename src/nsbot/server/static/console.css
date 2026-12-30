@@ -125,6 +125,15 @@ footer .icon { width: 15px; height: 15px; }
 kbd { border: 1px solid #e2e7ef; min-width: 19px; text-align: center; border-radius: 4px; font: 12px/18px monospace; background: #fff; }
 .search input:not(:placeholder-shown) + kbd { display: none; }
 #restore { margin-top: 10px; }
+.list-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cleanup-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px 0 7px; border-radius: 7px; color: #a9343e; background: #fff5f6; border: 1px solid #ffd7db; font-size: 12px; font-weight: 500; }
+.cleanup-btn:hover:not(:disabled) { background: #ffeaec; border-color: #ffb9c0; }
+.cleanup-btn .icon { width: 14px; height: 14px; stroke-width: 2; }
+.cleanup-count { min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; border-radius: 6px; background: #ffe1e4; color: #a9343e; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
+@media (max-width: 1250px) {
+  .cleanup-label { display: none; }
+  .cleanup-btn { padding: 0 5px; }
+}
 #draft-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #d8dfeb transparent; }
 .draft { display: block; position: relative; width: 100%; padding: 17px 21px; border-radius: 0; text-align: left; white-space: normal; scroll-margin: 1px; }
 .draft:focus-visible { outline-offset: -3px; }

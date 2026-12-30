@@ -78,6 +78,10 @@
 .setting-control .icon, .unit, .pair span { color: var(--muted); }
 .unit, .pair span { font-size: 13px; white-space: nowrap; }
 .pair input { text-align: center; }
+.retention-action { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.retention-action .btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; }
+.retention-action .btn .icon { width: 16px; height: 16px; }
+.retention-action .help { margin: 0; color: var(--muted); font-size: 13px; }
 .pair span:first-of-type { color: #8795a9; }
 #tab-settings textarea { display: block; padding: 11px 13px; resize: vertical; line-height: 1.8; }
 .select-wrap { position: relative; min-width: 0; }

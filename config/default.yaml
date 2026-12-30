@@ -17,6 +17,10 @@ checkin:
   - '10:00'
   retry_minutes: 30
   max_attempts: 6
+retention:
+  enabled: true
+  days: 30
+  interval_hours: 6
 monitor:
   poll_interval_seconds:
   - 60
@@ -45,8 +49,8 @@ limits:
   burst_window_minutes: 10
   burst_limit: 5
   review_min_interval_seconds:
-  - 15
-  - 45
+  - 240
+  - 480
   min_publish_interval_minutes:
   - 6
   - 25

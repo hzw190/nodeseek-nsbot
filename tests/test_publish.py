@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -12,12 +12,12 @@ from nsbot.pipeline.publish import (
     process_publish_queue,
     publish_draft,
 )
-from nsbot.site.client import BlockedError, SubmitError
-from nsbot.site.parsers import CommentData, PostDetail
-from nsbot.store.db import session_scope
-from nsbot.store.models import Draft, Post, PublishedReply
-from nsbot.store.repo import circuit_status, get_daily, set_paused, today_str
-from nsbot.timeutil import to_local, utcnow_naive
+from nsbot.client import BlockedError, NotFoundError, SubmitError
+from nsbot.parsers import CommentData, PostDetail
+from nsbot.db import session_scope
+from nsbot.models import Draft, Post, PublishedReply
+from nsbot.repo import circuit_status, get_daily, set_paused, today_str
+from nsbot.util import to_local, utcnow_naive
 
 from .conftest import make_draft, make_post
 
@@ -297,3 +297,40 @@ def test_process_queue_respects_gate(db, cfg):
         out = process_publish_queue(s, cfg, client)
         assert out is not None and out.status == "published"
         assert process_publish_queue(s, cfg, client) is None  # 队列空
+
+
+def test_publish_precheck_not_found_skips_without_circuit(db, all_day):
+    engine, factory = db
+    with session_scope(factory) as s:
+        make_post(s, post_id=1010, status="drafted")
+        make_draft(s, draft_id="nf", post_id=1010, status="approved")
+        s.flush()
+        client = FakeClient(detail=NotFoundError("HTTP 404 not found: https://www.nodeseek.com/post-1010-1"))
+        out = publish_draft(s, all_day, s.get(Draft, "nf"), client)
+        assert out.status == "skipped" and out.reason == "post_not_found"
+        d = s.get(Draft, "nf")
+        assert d.status == "skipped" and d.error.startswith("post_not_found")
+        p = s.get(Post, 1010)
+        assert p.status == "skipped" and p.skip_reason == "post_not_found"
+        assert client.submit_calls == []
+        assert not circuit_status(s)["open"]
+
+
+def test_publish_precheck_blocked_defers_and_keeps_draft(db, all_day):
+    engine, factory = db
+    with session_scope(factory) as s:
+        make_post(s, post_id=1011, status="drafted")
+        make_draft(s, draft_id="pb", post_id=1011, status="approved")
+        s.flush()
+        client = FakeClient(detail=BlockedError("HTTP 403 challenge"))
+        out = publish_draft(s, all_day, s.get(Draft, "pb"), client)
+        assert out.status == "deferred" and out.reason.startswith("precheck_blocked")
+        d = s.get(Draft, "pb")
+        assert d.status == "approved" and "precheck_blocked" in d.error
+        cs = circuit_status(s)
+        assert cs["open"] is True and cs["failures"] == 1
+        assert cs["open_until"].endswith("Z")
+        until = datetime.fromisoformat(cs["open_until"].replace("Z", "+00:00")).replace(tzinfo=None)
+        delta = (until - utcnow_naive()).total_seconds()
+        assert 3500 < delta <= 3600
+        assert client.submit_calls == []

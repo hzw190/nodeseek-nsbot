@@ -20,8 +20,8 @@ from typing import Any, Iterator
 from loguru import logger
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 
-from ..config import AppConfig
-from ..site.parsers import post_url
+from .config import AppConfig
+from .parsers import post_url
 
 LAUNCH_ARGS = [
     "--disable-blink-features=AutomationControlled",

@@ -5,9 +5,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from nsbot.server.app import create_app
-from nsbot.store.db import session_scope
-from nsbot.store.models import ConsoleSession
-from nsbot.timeutil import utcnow_naive
+from nsbot.db import session_scope
+from nsbot.models import ConsoleSession
+from nsbot.util import utcnow_naive
 from .conftest import TEST_PASSWORD, login_console
 
 

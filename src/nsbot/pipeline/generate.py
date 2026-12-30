@@ -12,32 +12,16 @@ from typing import Any
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from ..config import AppConfig, load_persona
-from ..learning.feedback import build_feedback_prompt
-from ..llm import LLMClient, LLMError
-from ..store.models import Draft, Post, utcnow
-from ..store.repo import (
-    active_draft_for_post,
-    audit,
-    bump_daily,
-    count_drafts_today,
-    published_for_post,
-    recent_reply_texts,
-    today_str,
-)
-from ..timeutil import utcnow_naive
 from .ai_taste import llm_judge, score_ai_taste
-from .context import PostContext, build_post_context, render_context_text
-from .dedupe import is_near_duplicate
-from .emoji import KAOMOJI_BANK, MOODS, choose_emoji, compose_reply
-from .quick_replies import generate_quick_reply
-from .safety import check_reply_safety
-from .style import (
-    examples_block,
-    load_style_profile,
-    persona_block,
-    retrieve_examples,
-)
+from .filters import check_reply_safety, is_near_duplicate
+from .replies import KAOMOJI_BANK, MOODS, choose_emoji, compose_reply, generate_quick_reply
+from .style import PostContext, build_post_context, examples_block, load_style_profile, persona_block, render_context_text, retrieve_examples
+from ..config import AppConfig, load_persona
+from ..learn import build_feedback_prompt
+from ..llm import LLMClient, LLMError
+from ..models import Draft, Post
+from ..repo import active_draft_for_post, audit, bump_daily, count_drafts_today, published_for_post, recent_reply_texts, today_str
+from ..util import utcnow_naive
 
 ARCHETYPES = ["agree", "quip", "add_point", "experience", "joke", "ask", "warn"]
 ARCHETYPE_SYNONYMS: dict[str, str] = {
@@ -491,7 +475,7 @@ def generate_draft_for_post(
             content=ctx.content,
             category=ctx.category,
             comments=ctx.comment_texts(),
-            recent_texts=recent_reply_texts(session, cfg.generation.dedupe_recent_count),
+            recent_texts=avoid,
             exclude_texts=[best["text"], final_text],
             rng=rng,
         )

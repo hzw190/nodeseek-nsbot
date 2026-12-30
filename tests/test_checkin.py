@@ -8,9 +8,9 @@ from pydantic import ValidationError
 from nsbot.config import CheckinCfg
 from nsbot.pipeline.checkin import is_checkin_due, run_checkin, scheduled_checkin_minutes
 from nsbot.pipeline.runner import Runner
-from nsbot.store.db import session_scope
-from nsbot.store.repo import get_kv
-from nsbot.timeutil import tz
+from nsbot.db import session_scope
+from nsbot.repo import get_kv
+from nsbot.util import tz
 
 from .test_generator import FakeLLM
 

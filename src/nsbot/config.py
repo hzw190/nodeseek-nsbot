@@ -7,12 +7,12 @@ import re
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 from typing import Any, Literal
+from urllib.parse import unquote, urlsplit
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,6 +39,14 @@ class MonitorCfg(BaseModel):
     stale_after_minutes: int = 120
     watch_interval_seconds: list[int] = Field(default_factory=lambda: [45, 120])
     max_watch_posts: int = 300
+
+
+class RetentionCfg(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = True
+    days: int = 30
+    interval_hours: int = 6
 
 
 _HHMM_RE = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
@@ -124,7 +132,7 @@ class LimitsCfg(BaseModel):
     burst_window_minutes: int = 10
     burst_limit: int = 5
     # 连续两条之间的随机间隔：review 模式用秒级（确认后无感入队，后台按间隔发）；auto 模式用分钟级
-    review_min_interval_seconds: list[int] = Field(default_factory=lambda: [15, 45])
+    review_min_interval_seconds: list[int] = Field(default_factory=lambda: [240, 480])
     min_publish_interval_minutes: list[int] = Field(default_factory=lambda: [6, 25])
     ramp: RampCfg = Field(default_factory=RampCfg)
 
@@ -144,27 +152,6 @@ class GenerationCfg(BaseModel):
     dedupe_jaccard_threshold: float = 0.50
     dedupe_edit_ratio_threshold: float = 0.80
     llm_judge_enabled: bool = False
-
-
-class LLMProviderCfg(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    name: str
-    type: str = "openai"
-    base_url: str | None = None
-    base_url_env: str | None = None
-    api_key_env: str | None = None
-    model: str | None = None
-    model_env: str | None = None
-    enabled: bool = True
-    extra_body: dict[str, Any] = Field(default_factory=dict)
-    timeout_seconds: float | None = None
-
-    def resolved(self) -> tuple[str | None, str | None, str | None]:
-        base = self.base_url or (os.getenv(self.base_url_env) if self.base_url_env else None)
-        key = (os.getenv(self.api_key_env) if self.api_key_env else None) or "not-needed"
-        model = self.model or (os.getenv(self.model_env) if self.model_env else None)
-        return (base or None, key, model or None)
 
 
 _PUBLIC_SUFFIXES = {
@@ -226,54 +213,6 @@ class LLMCfg(BaseModel):
     max_retries_per_provider: int = 1
     endpoints: list[LLMEndpointCfg] = Field(default_factory=list)
     candidates: list[LLMCandidateCfg] = Field(default_factory=list)
-    # 兼容旧版配置：加载时迁移为 endpoints + candidates，不参与序列化
-    model_catalog_url: str | None = Field(default=None, exclude=True)
-    providers: list[LLMProviderCfg] = Field(default_factory=list, exclude=True)
-
-
-def migrate_legacy_llm(llm: LLMCfg) -> None:
-    """把旧版 llm.providers（每个模型一条）迁移为端点 + 有序候选模型列表。"""
-    if llm.endpoints or llm.candidates or not llm.providers:
-        return
-    endpoints: list[LLMEndpointCfg] = []
-    candidates: list[LLMCandidateCfg] = []
-    by_key: dict[tuple[str, str], str] = {}
-    used_ids: set[str] = set()
-    used_envs: set[str] = set()
-    for p in llm.providers:
-        base = (p.base_url or (os.getenv(p.base_url_env) if p.base_url_env else None) or "").strip().rstrip("/")
-        model = (p.model or (os.getenv(p.model_env) if p.model_env else None) or "").strip()
-        if not base or not model:
-            continue
-        env = (p.api_key_env or "").strip()
-        if not env:
-            n = len(used_envs) + 1
-            while f"NSBOT_LLM_KEY_{n}" in used_envs:
-                n += 1
-            env = f"NSBOT_LLM_KEY_{n}"
-        used_envs.add(env)
-        ident = (base, env)
-        if ident not in by_key:
-            n = len(endpoints) + 1
-            eid = f"ep{n}"
-            while eid in used_ids:
-                n += 1
-                eid = f"ep{n}"
-            used_ids.add(eid)
-            endpoints.append(LLMEndpointCfg(id=eid, base_url=base, api_key_env=env))
-            by_key[ident] = eid
-        candidates.append(
-            LLMCandidateCfg(
-                endpoint_id=by_key[ident],
-                model=model,
-                enabled=p.enabled,
-                extra_body=dict(p.extra_body or {}),
-                timeout_seconds=p.timeout_seconds,
-            )
-        )
-    llm.endpoints = endpoints
-    llm.candidates = candidates
-    llm.providers = []
 
 
 class UICfg(BaseModel):
@@ -311,6 +250,7 @@ class AppConfig(BaseModel):
     site: SiteCfg = Field(default_factory=SiteCfg)
     browser: BrowserCfg = Field(default_factory=BrowserCfg)
     checkin: CheckinCfg = Field(default_factory=CheckinCfg)
+    retention: RetentionCfg = Field(default_factory=RetentionCfg)
     monitor: MonitorCfg = Field(default_factory=MonitorCfg)
     screening: ScreeningCfg = Field(default_factory=ScreeningCfg)
     limits: LimitsCfg = Field(default_factory=LimitsCfg)
@@ -320,11 +260,6 @@ class AppConfig(BaseModel):
     paths: PathsCfg = Field(default_factory=PathsCfg)
 
     root: Path = Field(default=ROOT, exclude=True)
-
-    @model_validator(mode="after")
-    def _migrate_llm(self) -> "AppConfig":
-        migrate_legacy_llm(self.llm)
-        return self
 
     def abs_path(self, p: str | Path) -> Path:
         p = Path(p)
@@ -396,18 +331,20 @@ def load_app_config(explicit: str | os.PathLike[str] | None = None) -> AppConfig
     return cfg
 
 
-@lru_cache(maxsize=16)
-def _parse_yaml(content: bytes) -> dict[str, Any]:
-    data = yaml.safe_load(content)
+@lru_cache(maxsize=32)
+def _parse_yaml_file(path_str: str, mtime_ns: int, size: int) -> dict[str, Any]:
+    data = yaml.safe_load(Path(path_str).read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else {}
 
 
 def read_yaml(path: Path) -> dict[str, Any]:
-    """按文件内容复用解析结果。返回独立副本，避免未保存的编辑污染运行配置。"""
+    """按文件修改时间与大小复用解析结果。返回独立副本，避免未保存的编辑污染运行配置。"""
     try:
-        return deepcopy(_parse_yaml(path.read_bytes()))
-    except FileNotFoundError:
+        stat = path.stat()
+        data = _parse_yaml_file(str(path), stat.st_mtime_ns, stat.st_size)
+    except (FileNotFoundError, OSError):
         return {}
+    return deepcopy(data)
 
 
 def load_persona() -> dict[str, Any]:
@@ -430,4 +367,5 @@ def save_yaml_config(name: str, data: dict[str, Any]) -> Path:
         yaml.safe_dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False),
         encoding="utf-8",
     )
+    _parse_yaml_file.cache_clear()
     return path

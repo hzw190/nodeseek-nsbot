@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 
 from nsbot.config import AppConfig, load_app_config
-from nsbot.store.db import create_db_engine, init_db, make_session_factory, session_scope
-from nsbot.store.models import Comment, Draft, Post
-from nsbot.timeutil import utcnow_naive
+from nsbot.db import create_db_engine, init_db, make_session_factory, session_scope
+from nsbot.models import Comment, Draft, Post
+from nsbot.util import utcnow_naive
 
 
 TEST_PASSWORD = "test-only-passphrase"

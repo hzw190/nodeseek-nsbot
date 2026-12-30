@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -12,40 +11,13 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..browser.session import browser_fetch_comment
+from .filters import is_near_duplicate
+from ..browser import browser_fetch_comment
+from ..client import AuthError, BlockedError, NodeSeekClient, NotFoundError, RateLimitError, SiteError, SubmitError
 from ..config import AppConfig
-from ..net.ratelimit import jitter_sleep
-from ..site.client import (
-    AuthError,
-    BlockedError,
-    NodeSeekClient,
-    RateLimitError,
-    SiteError,
-    SubmitError,
-)
-from ..store.models import Draft, Post, PublishedReply
-from ..store.repo import (
-    audit,
-    bump_daily,
-    circuit_status,
-    count_published_on_date,
-    count_published_since,
-    get_kv,
-    is_paused,
-    last_published_at,
-    published_for_post,
-    record_publish_failure,
-    reset_publish_failures,
-    set_kv,
-    today_str,
-)
-from ..timeutil import local_now, utcnow_naive
-from .dedupe import is_near_duplicate
-from .timing import (
-    effective_daily_limit,
-    stable_jitter_seconds,
-)
-
+from ..models import Draft, Post, PublishedReply
+from ..repo import audit, bump_daily, circuit_status, count_published_on_date, count_published_since, get_kv, is_paused, last_published_at, published_for_post, record_publish_failure, reset_publish_failures, set_kv, today_str
+from ..util import effective_daily_limit, jitter_sleep, local_now, stable_jitter_seconds, utcnow_naive
 
 @dataclass
 class PublishOutcome:
@@ -175,7 +147,7 @@ def publish_draft(
 
     # 0) 发布前重新做一次安全检查（审核期间规则可能更新；避免已过时的草稿发到风险话题下）
     from ..config import load_interests
-    from .safety import check_post_safety, check_reply_safety
+    from .filters import check_post_safety, check_reply_safety
 
     interests = load_interests()
     p_safety = check_post_safety(post, interests)
@@ -205,15 +177,26 @@ def publish_draft(
     # 1) 发布前复核帖子状态（是否锁定、是否已被别人说了类似的话）
     try:
         latest, total_floors = _total_comments_latest(client, post.id)
+    except NotFoundError as e:
+        # 帖子已删除/不存在：立即跳过，不能循环重试（会触发站点风控）
+        draft.status = "skipped"
+        draft.error = f"post_not_found: {e}"[:400]
+        post.status = "skipped"
+        post.skip_reason = "post_not_found"
+        bump_daily(session, today_str(cfg), skipped=1)
+        audit(session, "publish_cancelled", entity_type="draft", entity_id=draft.id, reason="post_not_found")
+        session.commit()
+        return PublishOutcome(draft.id, "skipped", "post_not_found")
     except (AuthError, BlockedError, RateLimitError) as e:
-        draft.status = "failed"
+        # 风控/登录/限流：保留草稿在队列中，短熔断后重试，避免瞬时拦截把待发草稿永久标失败
+        draft.status = "approved"
         draft.error = f"precheck_blocked: {e}"[:400]
-        record_publish_failure(session, f"precheck:{type(e).__name__}: {e}", hard=True, hours=12)
+        record_publish_failure(session, f"precheck:{type(e).__name__}: {e}", hard=True, hours=1)
         audit(session, "publish_precheck_blocked", entity_type="draft", entity_id=draft.id, error=str(e)[:200])
         session.commit()
-        return PublishOutcome(draft.id, "failed", f"precheck_blocked: {type(e).__name__}")
+        return PublishOutcome(draft.id, "deferred", f"precheck_blocked: {type(e).__name__}")
     except SiteError as e:
-        # 网络类：放回队列，稍后重试（不退避为失败）
+        # 网络类：放回队列，稍后重试（runner 会退避，避免高频重试触发风控）
         draft.status = "approved"
         draft.error = f"precheck_retry: {e}"[:400]
         session.commit()

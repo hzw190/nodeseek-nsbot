@@ -2,13 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from nsbot.config import (
-    LLMCfg,
-    LLMProviderCfg,
-    load_app_config,
-    migrate_legacy_llm,
-    provider_label,
-)
+from nsbot.config import load_app_config, provider_label
 from nsbot.llm import LLMClient, LLMError, extract_json
 
 
@@ -59,27 +53,6 @@ def test_active_providers_follow_candidate_order_and_enabled(monkeypatch):
     with LLMClient(cfg) as llm:
         names = [p.name for p, *_ in llm.active_providers()]
     assert names == ["999555999:deepseek-v4-pro", "999555999:deepseek-v4.1-flash"]
-
-
-def test_legacy_provider_config_migrates():
-    llm = LLMCfg(
-        providers=[
-            LLMProviderCfg(name="a", base_url="https://api.example.com/v1", api_key_env="API_AUTH_TOKEN", model="m1"),
-            LLMProviderCfg(name="b", base_url="https://api.example.com/v1", api_key_env="API_AUTH_TOKEN", model="m2"),
-            LLMProviderCfg(name="c", base_url="https://api.other.com/v1", api_key_env="KEY_2", model="m2"),
-        ]
-    )
-    migrate_legacy_llm(llm)
-    assert [(e.id, e.base_url, e.api_key_env) for e in llm.endpoints] == [
-        ("ep1", "https://api.example.com/v1", "API_AUTH_TOKEN"),
-        ("ep2", "https://api.other.com/v1", "KEY_2"),
-    ]
-    assert [(c.endpoint_id, c.model) for c in llm.candidates] == [
-        ("ep1", "m1"),
-        ("ep1", "m2"),
-        ("ep2", "m2"),
-    ]
-    assert llm.providers == []
 
 
 def test_llm_error_when_no_providers(monkeypatch):

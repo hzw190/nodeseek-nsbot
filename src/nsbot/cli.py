@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from .config import AppConfig, load_app_config
-from .logging_setup import logger, setup_logging
+from .logging_setup import setup_logging
 
 app = typer.Typer(
     add_completion=False, no_args_is_help=True, pretty_exceptions_show_locals=False,
@@ -44,7 +44,7 @@ def _cfg(config: str | None = None, *, setup_log: bool = True) -> AppConfig:
 
 
 def _db(cfg: AppConfig):
-    from .store.db import create_db_engine, init_db, make_session_factory
+    from .db import create_db_engine, init_db, make_session_factory
 
     engine = create_db_engine(cfg.db_path)
     init_db(engine)
@@ -135,7 +135,7 @@ def cmd_doctor(config: str | None = CONFIG_OPT):
         table.add_row("LLM", "FAIL", f"{type(e).__name__}: {e}")
 
     # 登录态
-    from .site.client import NodeSeekClient
+    from .client import NodeSeekClient
 
     try:
         client = NodeSeekClient(cfg)
@@ -152,8 +152,8 @@ def cmd_doctor(config: str | None = CONFIG_OPT):
     if factory is not None:
         from sqlalchemy import func, select
 
-        from .store.db import session_scope
-        from .store.models import Comment, Draft, Post, Sticker, StyleSample
+        from .db import session_scope
+        from .models import Comment, Draft, Post, Sticker, StyleSample
 
         with session_scope(factory) as session:
             posts = session.execute(select(func.count(Post.id))).scalar_one()
@@ -180,7 +180,7 @@ def cmd_doctor(config: str | None = CONFIG_OPT):
 def cmd_check_login(config: str | None = CONFIG_OPT):
     """检查当前保存的登录态。"""
     cfg = _cfg(config)
-    from .site.client import NodeSeekClient
+    from .client import NodeSeekClient
 
     st = NodeSeekClient(cfg).check_login()
     console.print(("✅ " if st.logged_in else "❌ ") + f"logged_in={st.logged_in} name={st.name!r} uid={st.uid} detail={st.detail}")
@@ -196,7 +196,7 @@ def cmd_checkin(
 ):
     """NodeSeek 每日签到（默认随机鸡腿；常驻 run 也会在设定时间自动签到）。"""
     cfg = _cfg(config)
-    from .site.client import NodeSeekClient
+    from .client import NodeSeekClient
 
     client = NodeSeekClient(cfg)
     if status:
@@ -286,8 +286,8 @@ def cmd_import_cookies(
         console.print("[yellow]请使用 --clipboard 或 --file 提供 cookie 文本[/yellow]")
         raise typer.Exit(code=1)
 
-    from .site.client import NodeSeekClient
-    from .site.cookie_import import detect_browser_ua, import_cookie_text
+    from .client import NodeSeekClient
+    from .cookie_import import detect_browser_ua, import_cookie_text
 
     ua = detect_browser_ua(browser) if browser else None
     if browser and not ua:
@@ -340,9 +340,9 @@ def cmd_scan(
     cfg = _cfg(config)
     engine, factory = _db(cfg)
     from .pipeline.discover import discover_feed
-    from .pipeline.watch import process_watch_candidates
-    from .site.client import NodeSeekClient
-    from .store.db import session_scope
+    from .pipeline.discover import process_watch_candidates
+    from .client import NodeSeekClient
+    from .db import session_scope
 
     client = NodeSeekClient(cfg)
     while True:
@@ -372,9 +372,9 @@ def cmd_draft(
     """对已触发（eligible）的帖子生成待审核草稿（不会发布）。"""
     from .llm import LLMClient
     from .pipeline.runner import Runner
-    from .store.db import session_scope
-    from .store.models import Post
-    from .timeutil import utcnow_naive
+    from .db import session_scope
+    from .models import Post
+    from .util import utcnow_naive
 
     cfg = _cfg(config)
     engine, factory = _db(cfg)
@@ -399,7 +399,7 @@ def cmd_draft(
                     console.print(f"[red]生成失败：{type(e).__name__}: {e}[/red]")
                     raise typer.Exit(code=1)
             if out.draft_id:
-                from .store.models import Draft
+                from .models import Draft
 
                 draft = session.get(Draft, out.draft_id)
                 console.print(f"[green]已生成草稿[/green] {draft.id}\n  文案：{draft.final_text}\n  AI味：{draft.ai_score:.2f} · {draft.reason}")
@@ -425,9 +425,9 @@ def cmd_learn_history(
     """抓取本人账号的历史回帖，生成风格画像。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .learning.history import learn_history
-    from .site.client import NodeSeekClient
-    from .store.db import session_scope
+    from .learn import learn_history
+    from .client import NodeSeekClient
+    from .db import session_scope
 
     with session_scope(factory) as session:
         try:
@@ -453,9 +453,9 @@ def cmd_learn_community(
     """低频采集公开帖子里的真实回复，更新社区风格画像。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .learning.corpus import learn_community
-    from .site.client import NodeSeekClient
-    from .store.db import session_scope
+    from .learn import learn_community
+    from .client import NodeSeekClient
+    from .db import session_scope
 
     with session_scope(factory) as session:
         stats = learn_community(session, cfg, NodeSeekClient(cfg), max_posts=limit, max_pages=pages)
@@ -469,9 +469,9 @@ def cmd_learn_stickers(config: str | None = CONFIG_OPT):
     """同步站内表情目录（从站点 markdownEditor JS 提取）。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .learning.stickers import apply_curated_tags, sync_sticker_catalog
-    from .site.client import NodeSeekClient
-    from .store.db import session_scope
+    from .learn import apply_curated_tags, sync_sticker_catalog
+    from .client import NodeSeekClient
+    from .db import session_scope
 
     with session_scope(factory) as session:
         try:
@@ -494,8 +494,8 @@ def cmd_feedback_list(config: str | None = CONFIG_OPT, limit: int = typer.Option
     """查看最近的反馈记录。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .learning.feedback import recent_feedback
-    from .store.db import session_scope
+    from .learn import recent_feedback
+    from .db import session_scope
 
     with session_scope(factory) as session:
         rows = recent_feedback(session, limit)
@@ -526,9 +526,9 @@ def cmd_feedback_digest(
     """把你的拒绝原因与建议归纳为规则，之后生成会避开同样的问题。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .learning.feedback import digest_feedback
+    from .learn import digest_feedback
     from .llm import LLMClient
-    from .store.db import session_scope
+    from .db import session_scope
 
     llm = None if no_llm else LLMClient(cfg)
     try:
@@ -629,8 +629,8 @@ def cmd_pause(config: str | None = CONFIG_OPT, reason: str = typer.Option("命�
     """暂停监测与生成（写入 data/STOP）：已确认的回复仍会继续发布。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .store.db import session_scope
-    from .store.repo import set_paused
+    from .db import session_scope
+    from .repo import set_paused
 
     with session_scope(factory) as session:
         set_paused(cfg, session, True, reason)
@@ -643,12 +643,30 @@ def cmd_resume(config: str | None = CONFIG_OPT):
     """恢复监测与生成（清除暂停标志与 data/STOP）。"""
     cfg = _cfg(config)
     engine, factory = _db(cfg)
-    from .store.db import session_scope
-    from .store.repo import set_paused
+    from .db import session_scope
+    from .repo import set_paused
 
     with session_scope(factory) as session:
         set_paused(cfg, session, False)
     console.print("[green]已恢复[/green]")
+    engine.dispose()
+
+
+@app.command("cleanup")
+def cmd_cleanup(
+    config: str | None = CONFIG_OPT,
+    days: int | None = typer.Option(None, "--days", min=1, max=3650, help="覆盖保留天数（默认使用配置）"),
+):
+    """立即清理超过保留天数的已处理草稿、反馈、审计日志与帖子快照。"""
+    cfg = _cfg(config)
+    engine, factory = _db(cfg)
+    from .db import session_scope
+    from .repo import cleanup_database
+
+    with session_scope(factory) as session:
+        res = cleanup_database(session, cfg, days=days)
+    console.print("[green]清理完成[/green]")
+    console.print_json(json.dumps(res, ensure_ascii=False))
     engine.dispose()
 
 
@@ -660,9 +678,9 @@ def cmd_stats(config: str | None = CONFIG_OPT):
     from sqlalchemy import func, select
 
     from .pipeline.publish import queue_summary
-    from .store.db import session_scope
-    from .store.models import Draft, Feedback, Post, PublishedReply, StyleSample
-    from .store.repo import get_daily, today_str
+    from .db import session_scope
+    from .models import Draft, Feedback, Post, PublishedReply, StyleSample
+    from .repo import get_daily, today_str
 
     with session_scope(factory) as session:
         today = today_str(cfg)

@@ -15,11 +15,20 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from .config import AppConfig, LLMProviderCfg, provider_label
-
+from .config import AppConfig, provider_label
 
 class LLMError(RuntimeError):
     pass
+
+
+@dataclass
+class Provider:
+    name: str
+    base_url: str
+    key: str
+    model: str
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    timeout_seconds: float | None = None
 
 
 @dataclass
@@ -91,10 +100,10 @@ class LLMClient:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def active_providers(self) -> list[tuple[LLMProviderCfg, str, str, str]]:
+    def active_providers(self) -> list[tuple[Provider, str, str, str]]:
         """按候选模型列表顺序返回可用 provider（连接 + 模型 + 密钥）。"""
         endpoints = {e.id: e for e in self.cfg.llm.endpoints}
-        out: list[tuple[LLMProviderCfg, str, str, str]] = []
+        out: list[tuple[Provider, str, str, str]] = []
         for c in self.cfg.llm.candidates:
             if not c.enabled:
                 continue
@@ -108,16 +117,9 @@ class LLMClient:
             name = f"{provider_label(base)}:{model}"
             if self.provider_names and name not in self.provider_names:
                 continue
-            provider = LLMProviderCfg(
-                name=name,
-                base_url=base,
-                api_key_env=endpoint.api_key_env,
-                model=model,
-                enabled=True,
-                extra_body=dict(c.extra_body or {}),
-                timeout_seconds=c.timeout_seconds,
-            )
-            out.append((provider, base, endpoint.resolved_key(), model))
+            key = endpoint.resolved_key()
+            provider = Provider(name, base, key, model, dict(c.extra_body or {}), c.timeout_seconds)
+            out.append((provider, base, key, model))
         return out
 
     def _headers(self, key: str) -> dict[str, str]:
@@ -128,7 +130,7 @@ class LLMClient:
 
     def _chat_once(
         self,
-        provider: LLMProviderCfg,
+        provider: Provider,
         base: str,
         key: str,
         model: str,

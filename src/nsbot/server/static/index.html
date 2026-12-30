@@ -59,7 +59,12 @@
       <aside class="panel sidebar">
         <div class="side-head">
           <div class="row">
-            <h1><span id="list-title">待审核</span><span class="count" id="cnt-pending">0</span></h1>
+            <div class="list-head-main">
+              <h1><span id="list-title">待审核</span><span class="count" id="cnt-pending">0</span></h1>
+              <button id="cleanup-stale" class="cleanup-btn" hidden>
+                <i data-icon="trash"></i><span class="cleanup-label">清理超时</span><span class="cleanup-count" id="cleanup-stale-count">0</span>
+              </button>
+            </div>
             <label class="sort"><i data-icon="sort"></i>
               <select id="sort" aria-label="排序方式">
                 <option value="latest" selected>最新优先</option>

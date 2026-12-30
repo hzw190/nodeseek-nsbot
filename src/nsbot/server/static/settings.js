@@ -9,6 +9,7 @@
     ["limits", "send", "发布与限额"],
     ["monitor", "activity", "帖子监测"],
     ["checkin", "clock", "自动签到"],
+    ["retention", "trash", "数据清理"],
     ["boards", "grid", "板块筛选"],
     ["keywords", "tag", "关键词过滤"],
     ["generation", "spark", "生成与质检"],
@@ -118,6 +119,15 @@
     const mode = $('input[name="checkin.time_mode"]:checked')?.value || "fixed";
     $$("[data-checkin-fixed]").forEach(el => { el.closest(".setting-field").hidden = mode !== "fixed"; });
     $$("[data-checkin-random]").forEach(el => { el.closest(".setting-field").hidden = mode !== "random"; });
+  }
+  function retentionPanel() {
+    return toggle("config","retention.enabled","定时清理过期数据","常驻运行时按设定间隔自动清理；暂停或熔断期间也会执行。") +
+      section("保留策略", grid(
+        number("retention.days","审核记录保留天数","天",1,3650) +
+        number("retention.interval_hours","自动清理间隔","小时",1,168), 2
+      ), "超过保留天数的已处理草稿、反馈记录、审计日志、帖子快照和过期登录会话会被删除；待审核与发布队列中的草稿不受影响。") +
+      section("立即清理", `<div class="retention-action"><button class="btn" type="button" id="btn-cleanup-now">${icon("trash")}立即清理过期数据</button><span id="cleanup-result" class="help"></span></div>`,
+        "按上方已填写的保留天数立即清理一次，此操作不可撤销。");
   }
   function boardPanel() {
     const boards = settings.interests.boards;
@@ -393,8 +403,8 @@
 
   function render() {
     llm = newLlmState();
-    const panels = { limits: publishPanel, monitor: monitorPanel, checkin: checkinPanel, boards: boardPanel, keywords: keywordsPanel,
-      generation: generationPanel, persona: personaPanel, quick: quickPanel, models: modelsPanel };
+    const panels = { limits: publishPanel, monitor: monitorPanel, checkin: checkinPanel, retention: retentionPanel,
+      boards: boardPanel, keywords: keywordsPanel, generation: generationPanel, persona: personaPanel, quick: quickPanel, models: modelsPanel };
     root.innerHTML = `<div class="settings-layout">
       <aside class="panel settings-nav">
         <h1>设置</h1>
@@ -665,6 +675,31 @@
       if (completed) refresh();
     }
   }
+  async function cleanupNow() {
+    if (busy) return;
+    const input = $('[data-p="retention.days"]');
+    const days = Number(input?.value || 30);
+    if (!input?.checkValidity() || !Number.isInteger(days) || days < 1 || days > 3650) {
+      if (input) { input.reportValidity(); }
+      return;
+    }
+    if (!confirm(`确认立即清理超过 ${days} 天的过期数据吗？此操作不可撤销。`)) return;
+    const btn = $("#btn-cleanup-now"), status = $("#cleanup-result");
+    btn.disabled = true;
+    status.textContent = "正在清理…";
+    try {
+      const res = await api("maintenance/cleanup", { days });
+      status.textContent = `已清理 ${res.total} 条（草稿 ${res.drafts} · 反馈 ${res.feedback} · 日志 ${res.audit_log} · 快照 ${res.post_snapshots} · 会话 ${res.sessions} · 超时草稿 ${res.stale_drafts}）`;
+      toast(`已清理 ${res.total} 条过期数据`);
+      refresh();
+    } catch (e) {
+      status.textContent = "清理失败 · " + e.message;
+      toast("清理失败 · " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function open(force = false) {
     if (busy) return;
     if (settings && !force) return show(current);
@@ -693,6 +728,7 @@
     if (!b || busy) return;
     if (b.id === "btn-settings-reload") return open(true);
     if (b.id === "btn-settings-save") return save();
+    if (b.id === "btn-cleanup-now") return cleanupNow();
     if (b.dataset.page) return show(b.dataset.page);
     if (b.hasAttribute("data-llm-test")) return testLlmEndpoint(b.dataset.llmTest);
     if (b.hasAttribute("data-llm-add-endpoint")) {

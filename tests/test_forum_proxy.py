@@ -1,8 +1,8 @@
 import pytest
 
-from nsbot.browser.session import _launch_kwargs
-from nsbot.server.settings_store import build_settings_payload
-from nsbot.site.client import NodeSeekClient
+from nsbot.browser import _launch_kwargs
+from nsbot.server.settings import build_settings_payload
+from nsbot.client import NodeSeekClient
 
 
 def test_forum_proxy_scope(cfg):

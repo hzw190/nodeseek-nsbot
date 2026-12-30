@@ -8,15 +8,15 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 
 from nsbot.server.app import create_app
-from nsbot.store.db import create_db_engine, init_db, make_session_factory
+from nsbot.db import create_db_engine, init_db, make_session_factory
 from .conftest import login_console
 
 
 @pytest.fixture
 def iso(tmp_path, monkeypatch):
     import nsbot.config as config_mod
-    import nsbot.pipeline.quick_replies as qr
-    import nsbot.server.settings_store as ss
+    import nsbot.pipeline.replies as qr
+    import nsbot.server.settings as ss
 
     real_root = config_mod.ROOT
     shutil.copytree(real_root / "config", tmp_path / "config")
@@ -96,6 +96,25 @@ def test_settings_checkin_config(iso):
     r = client.post("/api/settings/config", json={"checkin": {"time": "8:30"}})
     assert r.status_code == 400
     assert cfg.checkin.time == "08:30"
+
+
+def test_settings_retention_config(iso):
+    cfg, factory, tmp = iso
+    client = login_console(TestClient(create_app(cfg, factory)))
+    settings = client.get("/api/settings").json()
+    assert settings["config"]["retention"] == {"enabled": True, "days": 30, "interval_hours": 6}
+    r = client.post(
+        "/api/settings/config",
+        json={"retention": {"enabled": False, "days": 15, "interval_hours": 12}},
+    )
+    assert r.status_code == 200, r.text
+    assert cfg.retention.enabled is False
+    assert cfg.retention.days == 15 and cfg.retention.interval_hours == 12
+    yaml_text = (tmp / "config" / "default.yaml").read_text(encoding="utf-8")
+    assert "days: 15" in yaml_text and "interval_hours: 12" in yaml_text
+    assert client.post("/api/settings/config", json={"retention": {"days": 0}}).status_code == 400
+    assert client.post("/api/settings/config", json={"retention": {"interval_hours": 999}}).status_code == 400
+    assert cfg.retention.days == 15 and cfg.retention.interval_hours == 12
 
 
 def test_settings_llm_endpoints_and_candidates(iso, monkeypatch):
@@ -196,7 +215,7 @@ def test_fetch_llm_models_endpoint(iso, monkeypatch):
             return Resp(200, {"models": [{"id": "m-saved"}]})
         return Resp(401, {"error": "bad key"})
 
-    monkeypatch.setattr("nsbot.server.settings_store.httpx.get", fake_get)
+    monkeypatch.setattr("nsbot.server.settings.httpx.get", fake_get)
     r = client.post(
         "/api/settings/llm/models",
         json={"base_url": "https://www.baidu.com/v1", "api_key": "key-new"},
@@ -365,6 +384,13 @@ def test_settings_page_ui_renders_and_saves(iso):
         window.nth(0).fill("09:00")
         window.nth(1).fill("11:00")
         page.locator('[data-p="checkin.random"]').uncheck()
+        page.locator('[data-page="retention"]').click()
+        expect(page.locator("#settings-retention")).to_contain_text("定时清理过期数据")
+        page.locator('[data-p="retention.days"]').fill("45")
+        page.locator('[data-p="retention.enabled"]').uncheck()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#btn-cleanup-now").click()
+        expect(page.locator("#toast")).to_contain_text("已清理")
         page.locator('[data-page="boards"]').click()
         page.locator('[data-p="boards.include"][value="技术"]').check()
         page.locator('[data-p="boards.exclude"][value="拼车"]').uncheck()
@@ -392,6 +418,7 @@ def test_settings_page_ui_renders_and_saves(iso):
         assert cfg.checkin.time_mode == "random"
         assert cfg.checkin.random_window == ["09:00", "11:00"]
         assert cfg.checkin.random is False
+        assert cfg.retention.enabled is False and cfg.retention.days == 45
         page.locator("#btn-settings-reload").click()
         expect(page.locator("#toast")).to_contain_text("已重新载入")
         page.locator('[data-page="keywords"]').click()
@@ -422,7 +449,7 @@ def test_settings_models_page_ui(iso, monkeypatch):
             return Resp(200, {"data": [{"id": "ernie-4.5"}]})
         return Resp(401, {"error": "bad key"})
 
-    monkeypatch.setattr("nsbot.server.settings_store.httpx.get", fake_get)
+    monkeypatch.setattr("nsbot.server.settings.httpx.get", fake_get)
 
     with sync_playwright() as playwright, TestClient(create_app(cfg, factory)) as client:
         login_console(client)

@@ -13,9 +13,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..browser.session import save_browser_ua
-from ..config import AppConfig
-
+from .browser import save_browser_ua
+from .config import AppConfig
 
 def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip()).strip("'\"")

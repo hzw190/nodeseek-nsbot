@@ -4,21 +4,13 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
-from ..config import (
-    ROOT,
-    AppConfig,
-    load_interests,
-    load_persona,
-    provider_label,
-    save_yaml_config,
-)
-from ..pipeline.quick_replies import load_quick_config
+from ..config import AppConfig, ROOT, load_interests, load_persona, provider_label, save_yaml_config
+from ..pipeline.replies import load_quick_config
 
 BOARDS: list[dict[str, str]] = [
     {"key": "daily", "name": "日常"},
@@ -141,6 +133,12 @@ def validate_config(new_cfg: AppConfig) -> None:
     if not (1 <= scr.max_context_comments <= 200):
         raise ValueError("上下文回复条数需在 1–200 之间")
 
+    ret = new_cfg.retention
+    if not (1 <= ret.days <= 3650):
+        raise ValueError("数据保留天数需在 1–3650 之间")
+    if not (1 <= ret.interval_hours <= 168):
+        raise ValueError("自动清理间隔需在 1–168 小时之间")
+
     gen = new_cfg.generation
     if not (1 <= gen.candidates <= 20):
         raise ValueError("候选数需在 1–20 之间")
@@ -218,12 +216,12 @@ def _normalize_llm_config(new_cfg: AppConfig) -> None:
 
 def apply_config_inplace(target: AppConfig, source: AppConfig) -> None:
     # 保持同一个 cfg 对象：控制台与 Runner 共享它，保存后立即生效
-    for field in ("mode", "site", "checkin", "monitor", "screening", "limits", "generation", "llm", "ui"):
+    for field in ("mode", "site", "checkin", "retention", "monitor", "screening", "limits", "generation", "llm", "ui"):
         setattr(target, field, getattr(source, field))
 
 
 def update_config_section(target_cfg: AppConfig, patch: dict[str, Any]) -> AppConfig:
-    allowed = {"mode", "site", "checkin", "monitor", "screening", "limits", "generation", "llm", "ui"}
+    allowed = {"mode", "site", "checkin", "retention", "monitor", "screening", "limits", "generation", "llm", "ui"}
     patch = {k: v for k, v in (patch or {}).items() if k in allowed}
     raw = target_cfg.model_dump(exclude={"root"})
     _deep_merge(raw, patch)

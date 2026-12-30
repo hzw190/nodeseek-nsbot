@@ -1,7 +1,7 @@
 # NodeSeek 站点侦察记录（Phase 0）
 
 > 记录日期：2026-12-21。只包含公开页面与前端资源中观察到的结构，不包含任何 cookie / 密钥 / 个人信息。
-> 站点可能改版；所有选择器与接口集中在 `src/nsbot/site/`，失败时会自动保存 debug HTML 到 `data/debug/`。
+> 站点可能改版；所有选择器与接口集中在 `src/nsbot/parsers.py` 与 `src/nsbot/client.py`，失败时会自动保存 debug HTML 到 `data/debug/`。
 
 ## 1. 列表页（只监测“新评论” tab）
 

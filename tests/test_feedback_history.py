@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from nsbot.learning.corpus import rebuild_profiles
-from nsbot.learning.feedback import build_feedback_prompt, digest_feedback, record_feedback
-from nsbot.learning.history import _extract_list, _parse_comment_record, learn_history
+from nsbot.learn import rebuild_profiles
+from nsbot.learn import build_feedback_prompt, digest_feedback, record_feedback
+from nsbot.learn import _extract_list, _parse_comment_record, learn_history
 from nsbot.llm import LLMResult
 from nsbot.pipeline.style import retrieve_examples
-from nsbot.store.db import session_scope
-from nsbot.store.models import Feedback, StyleSample
+from nsbot.db import session_scope
+from nsbot.models import Feedback, StyleSample
 
 from .conftest import make_post
 
@@ -29,7 +29,7 @@ def test_feedback_digest_heuristic_and_apply(db, cfg, monkeypatch):
     engine, factory = db
     saved = {}
     monkeypatch.setattr(
-        "nsbot.learning.feedback.save_yaml_config",
+        "nsbot.learn.save_yaml_config",
         lambda name, data: saved.update({name: data}),
     )
     with session_scope(factory) as s:
@@ -61,7 +61,7 @@ class FakeLLM:
 
 def test_feedback_digest_llm(db, cfg, monkeypatch):
     engine, factory = db
-    monkeypatch.setattr("nsbot.learning.feedback.save_yaml_config", lambda name, data: None)
+    monkeypatch.setattr("nsbot.learn.save_yaml_config", lambda name, data: None)
     with session_scope(factory) as s:
         record_feedback(s, cfg, draft=None, post_id=1, decision="rejected", reason_tag="太AI", suggestion="太长太正式")
     with session_scope(factory) as s:
@@ -74,7 +74,7 @@ def test_corpus_samples_profiles_and_retrieval(db, cfg):
     with session_scope(factory) as s:
         post = make_post(s, post_id=2001, title="千兆宽带有必要升 2000M 吗", text="平时就刷视频")
         s.flush()
-        from nsbot.learning.corpus import add_style_sample
+        from nsbot.learn import add_style_sample
 
         texts = ["千兆够用了，升了也是测速用", "没必要，钱多可以升", "看需求，家里人多就升", "先把路由器换了再说"]
         for i, t in enumerate(texts):

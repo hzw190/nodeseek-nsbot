@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import random
 
-from nsbot.learning.feedback import record_feedback
+from nsbot.learn import record_feedback
 from nsbot.llm import LLMError, LLMResult
-from nsbot.pipeline.emoji import KAOMOJI_BANK
+from nsbot.pipeline.replies import KAOMOJI_BANK
 from nsbot.pipeline.generate import generate_draft_for_post
-from nsbot.store.db import session_scope
-from nsbot.store.models import Draft, Feedback, Post
-from nsbot.timeutil import utcnow_naive
+from nsbot.db import session_scope
+from nsbot.models import Draft, Feedback, Post
+from nsbot.util import utcnow_naive
 
 from .conftest import add_comments, make_post
 

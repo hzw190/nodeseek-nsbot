@@ -5,19 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    Float,
-    ForeignKey,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-
 
 def utcnow() -> datetime:
     """Naive UTC，统一入库时区。"""
@@ -37,6 +27,10 @@ class ConsoleSession(Base):
 
 class Post(Base):
     __tablename__ = "posts"
+    __table_args__ = (
+        Index("ix_posts_status_eligible", "status", "eligible_at"),
+        Index("ix_posts_status_discovered", "status", "discovered_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # NodeSeek postId
     url: Mapped[str] = mapped_column(String(256), default="")
@@ -74,7 +68,7 @@ class PostSnapshot(Base):
     page_count: Mapped[int] = mapped_column(Integer, default=1)
     floor_count: Mapped[int] = mapped_column(Integer, default=0)
     views: Mapped[int] = mapped_column(Integer, default=0)
-    captured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class Comment(Base):
@@ -99,6 +93,11 @@ class Comment(Base):
 
 class Draft(Base):
     __tablename__ = "drafts"
+    __table_args__ = (
+        Index("ix_drafts_status_created", "status", "created_at"),
+        Index("ix_drafts_status_updated", "status", "updated_at"),
+        Index("ix_drafts_post_status", "post_id", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     post_id: Mapped[int] = mapped_column(ForeignKey("posts.id"), index=True)
@@ -138,7 +137,7 @@ class Feedback(Base):
     suggestion: Mapped[str] = mapped_column(Text, default="")
     original_text: Mapped[str] = mapped_column(Text, default="")
     edited_text: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     applied: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -153,7 +152,7 @@ class PublishedReply(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     method: Mapped[str] = mapped_column(String(16), default="http")
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
-    published_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     raw_response: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 

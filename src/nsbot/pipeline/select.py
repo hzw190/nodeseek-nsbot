@@ -6,10 +6,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .filters import check_post_safety
 from ..config import AppConfig, load_interests
-from ..timeutil import utcnow_naive
-from .safety import check_post_safety
-
+from ..util import utcnow_naive
 
 @dataclass
 class SelectionResult:
@@ -17,9 +16,6 @@ class SelectionResult:
     score: float = 0.0
     reasons: list[str] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"ok": self.ok, "score": self.score, "reasons": self.reasons, "details": self.details}
 
 
 def _contains_any(blob: str, words: list[str]) -> list[str]:

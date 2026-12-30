@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
-from nsbot.learning.feedback import build_feedback_prompt
+from nsbot.learn import build_feedback_prompt
 from nsbot.server.app import create_app
-from nsbot.store.db import session_scope
-from nsbot.store.models import Draft, Feedback, Post
-from nsbot.store.repo import open_circuit
+from nsbot.db import session_scope
+from nsbot.models import AuditLog, ConsoleSession, Draft, Feedback, Post, PostSnapshot
+from nsbot.repo import open_circuit
+from nsbot.util import utcnow_naive
 
 from .conftest import add_comments, login_console, make_draft, make_post
 
@@ -181,7 +183,7 @@ def test_pause_and_reset_circuit_and_published(db, cfg):
     r = client.post("/api/reset-circuit")
     assert r.status_code == 200 and r.json()["circuit"]["open"] is False
     # 已发送列表
-    from nsbot.store.models import PublishedReply
+    from nsbot.models import PublishedReply
 
     with session_scope(factory) as s:
         make_post(s, post_id=1004, title="已发送测试帖")
@@ -197,3 +199,84 @@ def test_pause_and_reset_circuit_and_published(db, cfg):
         )
     items = client.get("/api/published").json()["items"]
     assert len(items) == 1 and items[0]["content"] == "测试已发送" and items[0]["post_title"]
+
+
+def test_cleanup_stale_drafts(db, cfg):
+    engine, factory = db
+    with session_scope(factory) as s:
+        make_post(s, post_id=2001)
+        old = make_draft(s, draft_id="stale-old", post_id=2001, status="pending_review", reviewed=False)
+        old.created_at = utcnow_naive() - timedelta(minutes=cfg.monitor.stale_after_minutes + 10)
+        make_post(s, post_id=2002)
+        make_draft(s, draft_id="fresh", post_id=2002, status="pending_review", reviewed=False)
+        s.flush()
+    client = _client(cfg, factory)
+    q = client.get("/api/queue").json()
+    assert q["stale_count"] == 1
+    assert q["stale_after_minutes"] == cfg.monitor.stale_after_minutes
+    assert [c["id"] for c in q["pending"]] == ["stale-old", "fresh"]
+    r = client.post("/api/drafts/cleanup-stale")
+    assert r.status_code == 200 and r.json() == {"ok": True, "cleaned": 1}
+    with session_scope(factory) as s:
+        old_d = s.get(Draft, "stale-old")
+        assert old_d.status == "skipped" and old_d.reviewed_at is not None
+        assert s.get(Draft, "fresh").status == "pending_review"
+        p = s.get(Post, 2001)
+        assert p.status == "skipped" and p.skip_reason == "stale_cleanup"
+        assert s.get(Post, 2002).status == "eligible"
+    q2 = client.get("/api/queue").json()
+    assert q2["stale_count"] == 0 and [c["id"] for c in q2["pending"]] == ["fresh"]
+    r2 = client.post("/api/drafts/cleanup-stale")
+    assert r2.status_code == 200 and r2.json()["cleaned"] == 0
+
+
+def test_maintenance_cleanup_removes_expired_review_data(db, cfg):
+    engine, factory = db
+    old = utcnow_naive() - timedelta(days=cfg.retention.days + 2)
+    with session_scope(factory) as s:
+        make_post(s, post_id=2101)
+        make_post(s, post_id=2102)
+        old_draft = make_draft(s, draft_id="old-skipped", post_id=2101, status="skipped")
+        old_draft.created_at = old
+        old_draft.updated_at = old
+        make_draft(s, draft_id="new-skipped", post_id=2102, status="skipped")
+        stale_pending = make_draft(s, draft_id="stale-pending", post_id=2102, status="pending_review", reviewed=False)
+        stale_pending.created_at = utcnow_naive() - timedelta(minutes=cfg.monitor.stale_after_minutes + 5)
+        s.add_all([
+            Feedback(draft_id="old-skipped", post_id=2101, decision="rejected", created_at=old),
+            Feedback(draft_id="new-skipped", post_id=2102, decision="rejected", created_at=utcnow_naive()),
+            AuditLog(ts=old, event="old_event"),
+            AuditLog(ts=utcnow_naive(), event="keep_event"),
+            PostSnapshot(post_id=2101, captured_at=old),
+            PostSnapshot(post_id=2102, captured_at=utcnow_naive()),
+        ])
+        s.flush()
+    client = _client(cfg, factory)
+    with session_scope(factory) as s:
+        s.add(ConsoleSession(digest="expired-session", expires_at=utcnow_naive() - timedelta(hours=1)))
+    r = client.post("/api/maintenance/cleanup", json={"days": cfg.retention.days})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["drafts"] == 1 and body["feedback"] == 1
+    assert body["audit_log"] == 1 and body["post_snapshots"] == 1 and body["sessions"] == 1
+    assert body["stale_drafts"] == 1 and body["total"] == 6
+    with session_scope(factory) as s:
+        assert s.get(Draft, "old-skipped") is None
+        assert s.get(Draft, "new-skipped") is not None
+        stale = s.get(Draft, "stale-pending")
+        assert stale is not None and stale.status == "skipped"
+        assert s.query(Feedback).filter(Feedback.draft_id == "old-skipped").one_or_none() is None
+        assert s.query(Feedback).filter(Feedback.draft_id == "new-skipped").one_or_none() is not None
+        assert s.query(AuditLog).filter(AuditLog.event == "old_event").one_or_none() is None
+        assert s.query(AuditLog).filter(AuditLog.event == "keep_event").one_or_none() is not None
+        assert s.query(PostSnapshot).filter(PostSnapshot.post_id == 2101).one_or_none() is None
+        assert s.query(PostSnapshot).filter(PostSnapshot.post_id == 2102).one_or_none() is not None
+        assert s.get(ConsoleSession, "expired-session") is None
+    stats = client.get("/api/stats").json()
+    assert stats["cleanup"]["days"] == cfg.retention.days
+    assert stats["cleanup"]["counts"]["total"] == 6
+    assert stats["config"]["retention_days"] == cfg.retention.days
+    assert stats["config"]["retention_interval_hours"] == cfg.retention.interval_hours
+    assert client.post("/api/maintenance/cleanup", json={"days": 0}).status_code == 400
+    assert client.post("/api/maintenance/cleanup", json={"days": 9999}).status_code == 400
