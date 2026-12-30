@@ -78,10 +78,13 @@
 .setting-control .icon, .unit, .pair span { color: var(--muted); }
 .unit, .pair span { font-size: 13px; white-space: nowrap; }
 .pair input { text-align: center; }
-.retention-action { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.retention-action .btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 8px; }
-.retention-action .btn .icon { width: 16px; height: 16px; }
-.retention-action .help { margin: 0; color: var(--muted); font-size: 13px; }
+.retention-cleanup-row { display: flex; align-items: center; justify-content: space-between; gap: 14px 24px; flex-wrap: wrap; }
+.retention-cleanup-copy { flex: 1 1 260px; min-width: 0; }
+.retention-cleanup-copy h3 { margin-bottom: 4px; }
+.retention-cleanup-copy .help { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.retention-cleanup-row .btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 15px; border-radius: 8px; margin-left: auto; white-space: nowrap; }
+.retention-cleanup-row .btn .icon { width: 16px; height: 16px; }
+.retention-result { color: var(--muted); }
 .pair span:first-of-type { color: #8795a9; }
 #tab-settings textarea { display: block; padding: 11px 13px; resize: vertical; line-height: 1.8; }
 .select-wrap { position: relative; min-width: 0; }

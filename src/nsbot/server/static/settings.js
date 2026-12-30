@@ -126,8 +126,16 @@
         number("retention.days","审核记录保留天数","天",1,3650) +
         number("retention.interval_hours","自动清理间隔","小时",1,168), 2
       ), "超过保留天数的已处理草稿、反馈记录、审计日志、帖子快照和过期登录会话会被删除；待审核与发布队列中的草稿不受影响。") +
-      section("立即清理", `<div class="retention-action"><button class="btn" type="button" id="btn-cleanup-now">${icon("trash")}立即清理过期数据</button><span id="cleanup-result" class="help"></span></div>`,
-        "按上方已填写的保留天数立即清理一次，此操作不可撤销。");
+      `<section class="setting-block retention-cleanup">
+        <div class="retention-cleanup-row">
+          <div class="retention-cleanup-copy">
+            <h3>立即清理</h3>
+            <p class="help">按上方已填写的保留天数立即清理一次，此操作不可撤销。</p>
+            <p class="help retention-result" id="cleanup-result" role="status" hidden></p>
+          </div>
+          <button class="btn" type="button" id="btn-cleanup-now">${icon("trash")}立即清理过期数据</button>
+        </div>
+      </section>`;
   }
   function boardPanel() {
     const boards = settings.interests.boards;
@@ -686,6 +694,7 @@
     if (!confirm(`确认立即清理超过 ${days} 天的过期数据吗？此操作不可撤销。`)) return;
     const btn = $("#btn-cleanup-now"), status = $("#cleanup-result");
     btn.disabled = true;
+    status.hidden = false;
     status.textContent = "正在清理…";
     try {
       const res = await api("maintenance/cleanup", { days });
