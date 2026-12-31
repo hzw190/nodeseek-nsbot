@@ -169,7 +169,7 @@ uv run nsbot feedback digest
 | [config/persona.yaml](../config/persona.yaml) | 称呼、语气、用词和篇幅偏好 |
 | [config/quick_replies.yaml](../config/quick_replies.yaml) | 本地短语、关键词权重、表情和兜底规则 |
 | [config/feedback_rules.yaml](../config/feedback_rules.yaml) | 归纳后生效的反馈规则 |
-| [环境变量模板](../.env.example) | 控制台口令和模型密钥，可复制为 `.env` 后填写 |
+| [环境变量模板](../config/.env.example) | 控制台口令和模型密钥，复制到项目根目录为 `.env` 后填写 |
 | `data/nsbot.db` | 帖子、草稿、发布记录、反馈、风格样本与控制台会话 |
 | `data/STOP` | 监测与生成暂停标记（不影响发布队列） |
 | `data/logs/`、`data/debug/` | 日志和解析异常时保存的页面，分享前请脱敏 |
@@ -187,7 +187,7 @@ uv run nsbot feedback digest
 
 **常驻运行。** [systemd 示例](../deploy/nodeseek.service) 使用独立用户 `nsbot`。请按实际环境调整工作目录、Python 路径和读写权限。若不使用[独立论坛代理](../deploy/nodeseek-proxy.service)，从 `After` 和 `Wants` 中去掉 `nodeseek-proxy.service`，无需创建 `data/forum-proxy.txt`。若需要代理，该文件只填本机可访问的代理地址，不填订阅链接。
 
-**容器部署。** [Dockerfile](../Dockerfile) 是参考配置。容器内将 `ui.host` 设为 `0.0.0.0`，宿主机只向可信代理开放端口。持久化 `/app/data` 和 `/app/config`，通过运行时环境变量注入密钥。若希望网页修改密钥后跨容器重建保留，需另行挂载可写的 `/app/.env`。
+**容器部署。** [Dockerfile](../deploy/Dockerfile) 是参考配置，在项目根目录执行 `docker build -f deploy/Dockerfile -t nsbot .` 构建（`deploy/Dockerfile.dockerignore` 会自动生效）。容器内将 `ui.host` 设为 `0.0.0.0`，宿主机只向可信代理开放端口。持久化 `/app/data` 和 `/app/config`，通过运行时环境变量注入密钥。若希望网页修改密钥后跨容器重建保留，需另行挂载可写的 `/app/.env`。
 
 ## 常见问题
 

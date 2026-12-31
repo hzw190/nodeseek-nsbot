@@ -1,4 +1,5 @@
 # Docker 部署预留（本机当前未安装 Docker，此文件未在本机验证）
+# 构建：在项目根目录执行 docker build -f deploy/Dockerfile -t nsbot .
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1 UV_COMPILE_BYTECODE=1

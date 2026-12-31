@@ -13,10 +13,10 @@ build/
 .coverage
 htmlcov/
 
-# 本地配置与密钥（.env.example 需要保留）
+# 本地配置与密钥（config/.env.example 模板需要保留）
 .env
 .env.*
-!.env.example
+!config/.env.example
 
 # 运行数据（数据库、登录态、浏览器 profile、日志、暂停标记）
 data/
